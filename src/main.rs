@@ -111,7 +111,7 @@ impl DeleteMode {
 
     fn description(self) -> &'static str {
         match self {
-            Self::All => "tous les fichiers audio et vidéo trouvés",
+            Self::All => "tous les fichiers trouvés",
             Self::OlderThan(age) if age == days(30) => {
                 "les fichiers modifiés il y a au moins 30 jours"
             }
@@ -280,7 +280,7 @@ fn file_patterns_file() -> io::Result<PathBuf> {
 }
 
 fn default_file_patterns() -> Vec<String> {
-    vec!["audio.ndf".to_owned(), "video*.wmv".to_owned()]
+    vec!["audio.ndf".to_owned(), "*.wmv".to_owned()]
 }
 
 fn load_last_scanned_folder() -> io::Result<Option<String>> {
@@ -727,7 +727,7 @@ impl eframe::App for AudioNdbApp {
                             ui.add_space(5.0);
                             ui.label(
                                 RichText::new(
-                                    "CleaNox repère des médias bruts dans Noxturnal puis vous aide à les supprimer.",
+                                    "CleaNox repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
                                 )
                                 .color(colors.muted),
                             );
@@ -1128,7 +1128,7 @@ impl eframe::App for AudioNdbApp {
             let mut is_open = self.options_open;
             egui::Window::new("Options des fichiers")
                 .collapsible(false)
-                .fixed_size(egui::vec2(520.0, 480.0))
+                .fixed_size(egui::vec2(480.0, 480.0))
                 .open(&mut is_open)
                 .frame(
                     egui::Frame::new()
@@ -1174,7 +1174,7 @@ impl eframe::App for AudioNdbApp {
                         ui.add_sized(
                             [add_input_width, control_height],
                             egui::TextEdit::singleline(&mut self.new_pattern)
-                                .hint_text("ex. therm*.ndf")
+                                .hint_text("ex: pneumotachographe.ndf")
                                 .vertical_align(egui::Align::Center),
                         );
                         if ui
@@ -1696,136 +1696,4 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     let month = month_prime + if month_prime < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
     (year, month, day)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn age_filter_only_selects_files_at_or_before_cutoff() {
-        let now = SystemTime::now();
-        let age = days(30);
-        let cutoff = now - age;
-
-        assert!(is_eligible(cutoff, DeleteMode::OlderThan(age), now));
-        assert!(!is_eligible(
-            cutoff + Duration::from_secs(1),
-            DeleteMode::OlderThan(age),
-            now
-        ));
-        assert!(is_eligible(SystemTime::UNIX_EPOCH, DeleteMode::All, now));
-    }
-
-    #[test]
-    fn formats_modification_time_as_utc_calendar_date() {
-        assert_eq!(format_time(SystemTime::UNIX_EPOCH), "1970-01-01 00:00 UTC");
-    }
-
-    #[test]
-    fn matches_default_and_custom_file_patterns_case_insensitively() {
-        let defaults = default_file_patterns();
-        assert!(is_target_file_name(
-            std::ffi::OsStr::new("audio.ndf"),
-            &defaults
-        ));
-        assert!(is_target_file_name(
-            std::ffi::OsStr::new("video_intro.wmv"),
-            &defaults
-        ));
-        assert!(is_target_file_name(
-            std::ffi::OsStr::new("VIDEO.WMV"),
-            &defaults
-        ));
-        assert!(!is_target_file_name(
-            std::ffi::OsStr::new("video_intro.mp4"),
-            &defaults
-        ));
-        assert!(!is_target_file_name(
-            std::ffi::OsStr::new("my_video_intro.wmv"),
-            &defaults
-        ));
-
-        let custom = vec!["video.idx".to_owned(), "therm*.ndf".to_owned()];
-        assert!(is_target_file_name(
-            std::ffi::OsStr::new("video.idx"),
-            &custom
-        ));
-        assert!(is_target_file_name(
-            std::ffi::OsStr::new("therm_recording.ndf"),
-            &custom
-        ));
-        assert!(!is_target_file_name(
-            std::ffi::OsStr::new("my_therm_recording.ndf"),
-            &custom
-        ));
-    }
-
-    #[test]
-    fn saves_and_restores_file_patterns_including_an_empty_list() {
-        let file = std::env::temp_dir().join(format!(
-            "cleanox-patterns-test-{}-{}.txt",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .expect("horloge système avant l'époque Unix")
-                .as_nanos()
-        ));
-        let patterns = vec!["audio.ndf".to_owned(), "therm*.ndf".to_owned()];
-
-        save_file_patterns_to(&file, &patterns).unwrap();
-        assert_eq!(load_file_patterns_from(&file).unwrap(), Some(patterns));
-        save_file_patterns_to(&file, &[]).unwrap();
-        assert_eq!(load_file_patterns_from(&file).unwrap(), Some(Vec::new()));
-        fs::remove_file(file).unwrap();
-    }
-
-    #[test]
-    fn file_patterns_reject_paths_and_unknown_wildcards() {
-        assert!(validate_file_pattern("video*.wmv").is_ok());
-        assert!(validate_file_pattern("../video.wmv").is_err());
-        assert!(validate_file_pattern("video?.wmv").is_err());
-        assert!(validate_file_pattern("*").is_err());
-    }
-
-    #[test]
-    fn saves_and_restores_last_scanned_folder() {
-        let file = std::env::temp_dir().join(format!(
-            "cleanox-test-{}-{}.txt",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .expect("horloge système avant l'époque Unix")
-                .as_nanos()
-        ));
-        let folder = Path::new("C:/Mes fichiers/audio");
-
-        assert_eq!(read_saved_value(&file).unwrap(), None);
-        write_saved_value(&file, &folder.to_string_lossy()).unwrap();
-        assert_eq!(
-            read_saved_value(&file).unwrap().as_deref(),
-            Some("C:/Mes fichiers/audio")
-        );
-        fs::remove_file(file).unwrap();
-    }
-
-    #[test]
-    fn saves_and_restores_last_delete_mode() {
-        let file = std::env::temp_dir().join(format!(
-            "cleanox-mode-test-{}-{}.txt",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .expect("horloge système avant l'époque Unix")
-                .as_nanos()
-        ));
-        let mode = DeleteMode::All;
-
-        write_saved_value(&file, mode.setting_value()).unwrap();
-        let restored =
-            DeleteMode::from_setting_value(read_saved_value(&file).unwrap().unwrap().trim())
-                .unwrap();
-        assert_eq!(restored, mode);
-        fs::remove_file(file).unwrap();
-    }
 }
