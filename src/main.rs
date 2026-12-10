@@ -672,14 +672,14 @@ impl eframe::App for AudioNdbApp {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 3.0;
                                     ui.label(
-                                        RichText::new("CLEANOX · NETTOYAGE DE NOXTURNAL")
-                                            .size(14.0)
+                                        RichText::new("CleaNox")
+                                            .size(16.0)
                                             .strong()
                                             .color(colors.highlight),
                                     );
                                     ui.label(
                                         RichText::new(
-                                            "CleaNox repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
+                                            "repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
                                         )
                                         .color(colors.muted),
                                     );
