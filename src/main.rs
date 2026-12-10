@@ -669,12 +669,21 @@ impl eframe::App for AudioNdbApp {
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("CLEANOX · NETTOYAGE DE NOXTURNAL")
-                                        .size(14.0)
-                                        .strong()
-                                        .color(colors.highlight),
-                                );
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 3.0;
+                                    ui.label(
+                                        RichText::new("CLEANOX · NETTOYAGE DE NOXTURNAL")
+                                            .size(14.0)
+                                            .strong()
+                                            .color(colors.highlight),
+                                    );
+                                    ui.label(
+                                        RichText::new(
+                                            "CleaNox repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
+                                        )
+                                        .color(colors.muted),
+                                    );
+                                });
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -724,13 +733,6 @@ impl eframe::App for AudioNdbApp {
                                     },
                                 );
                             });
-                            ui.add_space(5.0);
-                            ui.label(
-                                RichText::new(
-                                    "CleaNox repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
-                                )
-                                .color(colors.muted),
-                            );
                         });
 
                     ui.add_space(14.0);
