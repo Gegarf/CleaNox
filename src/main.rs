@@ -137,7 +137,6 @@ struct ScanOutcome {
 
 struct DeleteOutcome {
     deleted: Vec<PathBuf>,
-    skipped: usize,
     errors: Vec<String>,
 }
 
@@ -164,8 +163,6 @@ struct AudioNdbApp {
     scan_receiver: Option<Receiver<ScanOutcome>>,
     delete_receiver: Option<Receiver<DeleteOutcome>>,
     confirm_delete: bool,
-    status: String,
-    status_is_error: bool,
 }
 
 impl Default for AudioNdbApp {
@@ -218,8 +215,6 @@ impl Default for AudioNdbApp {
             scan_receiver: None,
             delete_receiver: None,
             confirm_delete: false,
-            status: String::new(),
-            status_is_error: false,
         }
     }
 }
@@ -464,7 +459,7 @@ impl AudioNdbApp {
                 self.file_patterns = patterns;
                 self.files
                     .retain(|file| path_matches_patterns(&file.path, &self.file_patterns));
-                self.clear_file_pattern_load_error();
+                self.clear_settings_error("Impossible de charger les types de fichiers :");
                 self.options_message = Some((
                     "Motifs enregistrés. Relancez l’analyse pour actualiser les résultats."
                         .to_owned(),
@@ -482,13 +477,13 @@ impl AudioNdbApp {
         }
     }
 
-    fn clear_file_pattern_load_error(&mut self) {
+    fn clear_settings_error(&mut self, prefix: &str) {
         let Some(settings_error) = &self.settings_error else {
             return;
         };
         let remaining_errors: Vec<String> = settings_error
             .lines()
-            .filter(|error| !error.starts_with("Impossible de charger les types de fichiers :"))
+            .filter(|error| !error.starts_with(prefix))
             .map(str::to_owned)
             .collect();
         self.settings_error = (!remaining_errors.is_empty()).then(|| remaining_errors.join("\n"));
@@ -500,13 +495,14 @@ impl AudioNdbApp {
         match fs::metadata(&root) {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => {
-                self.status = format!("Le chemin « {} » n'est pas un dossier.", root.display());
-                self.status_is_error = true;
+                self.settings_error = Some(format!(
+                    "Le chemin « {} » n'est pas un dossier.",
+                    root.display()
+                ));
                 return;
             }
             Err(error) => {
-                self.status = format!("Impossible d'ouvrir le dossier : {error}");
-                self.status_is_error = true;
+                self.settings_error = Some(format!("Impossible d'ouvrir le dossier : {error}"));
                 return;
             }
         }
@@ -516,8 +512,6 @@ impl AudioNdbApp {
             .map(|error| format!("Impossible d'enregistrer le dernier dossier : {error}"));
         self.files.clear();
         self.scan_errors.clear();
-        self.status = "Analyse en cours…".to_owned();
-        self.status_is_error = false;
         let (sender, receiver) = mpsc::channel();
         self.scan_receiver = Some(receiver);
         let patterns = self.file_patterns.clone();
@@ -549,24 +543,20 @@ impl AudioNdbApp {
             .map(|file| file.path.clone())
             .collect();
         if paths.is_empty() {
-            self.status = "Aucun fichier ne correspond à ce critère.".to_owned();
             return;
         }
 
-        self.status = "Suppression en cours…".to_owned();
-        self.status_is_error = false;
         let (sender, receiver) = mpsc::channel();
         self.delete_receiver = Some(receiver);
         thread::spawn(move || {
             let mut outcome = DeleteOutcome {
                 deleted: Vec::new(),
-                skipped: 0,
                 errors: Vec::new(),
             };
             for path in paths {
                 match delete_if_still_eligible(&path, mode, &patterns) {
                     Ok(true) => outcome.deleted.push(path),
-                    Ok(false) => outcome.skipped += 1,
+                    Ok(false) => {}
                     Err(error) => outcome.errors.push(format!("{} : {error}", path.display())),
                 }
             }
@@ -580,23 +570,13 @@ impl AudioNdbApp {
         match scan_result {
             Some(Ok(outcome)) => {
                 self.scan_receiver = None;
-                let count = outcome.files.len();
-                let error_count = outcome.errors.len();
                 self.files = outcome.files;
                 self.scan_errors = outcome.errors;
-                self.status = if error_count == 0 {
-                    format!("Analyse terminée : {count} fichier(s) trouvé(s).")
-                } else {
-                    format!(
-                        "Analyse terminée : {count} fichier(s), {error_count} erreur(s) d'accès."
-                    )
-                };
-                self.status_is_error = error_count > 0;
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.scan_receiver = None;
-                self.status = "L'analyse s'est interrompue de façon inattendue.".to_owned();
-                self.status_is_error = true;
+                self.scan_errors
+                    .push("L'analyse s'est interrompue de façon inattendue.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
@@ -607,19 +587,12 @@ impl AudioNdbApp {
                 self.delete_receiver = None;
                 self.files
                     .retain(|file| !outcome.deleted.contains(&file.path));
-                let deleted_count = outcome.deleted.len();
-                let error_count = outcome.errors.len();
-                self.status = format!(
-                    "{deleted_count} fichier(s) supprimé(s), {} ignoré(s), {error_count} erreur(s).",
-                    outcome.skipped
-                );
                 self.scan_errors = outcome.errors;
-                self.status_is_error = error_count > 0;
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.delete_receiver = None;
-                self.status = "La suppression s'est interrompue de façon inattendue.".to_owned();
-                self.status_is_error = true;
+                self.scan_errors
+                    .push("La suppression s'est interrompue de façon inattendue.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
@@ -657,7 +630,7 @@ impl eframe::App for AudioNdbApp {
                         left: 20,
                         right: 20,
                         top: 20,
-                        bottom: 80,
+                        bottom: 20,
                     }),
             )
             .show(ctx, |ui| {
@@ -823,14 +796,14 @@ impl eframe::App for AudioNdbApp {
                                 if self.mode != previous_mode {
                                     match save_last_delete_mode(self.mode) {
                                         Ok(()) => {
-                                            self.status.clear();
-                                            self.status_is_error = false;
+                                            self.clear_settings_error(
+                                                "Impossible d'enregistrer le dernier critère :",
+                                            );
                                         }
                                         Err(error) => {
-                                            self.status = format!(
+                                            self.settings_error = Some(format!(
                                                 "Impossible d'enregistrer le dernier critère : {error}"
-                                            );
-                                            self.status_is_error = true;
+                                            ));
                                         }
                                     }
                                 }
@@ -880,7 +853,7 @@ impl eframe::App for AudioNdbApp {
                     });
 
                     ui.add_space(14.0);
-                    let results_height = (ui.available_height() - 130.0).clamp(80.0, 300.0);
+                    let results_height = (ui.available_height() - 96.0).max(80.0);
                     egui::Frame::new()
                         .fill(colors.panel)
                         .corner_radius(egui::CornerRadius::same(12))
@@ -958,21 +931,6 @@ impl eframe::App for AudioNdbApp {
                                 });
                         });
 
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if self.is_busy() {
-                            ui.spinner();
-                        }
-                        if !self.status.is_empty() {
-                            ui.label(
-                                RichText::new(&self.status).color(if self.status_is_error {
-                                    colors.error
-                                } else {
-                                    colors.muted
-                                }),
-                            );
-                        }
-                    });
                     if let Some(error) = &self.settings_error {
                         ui.label(
                             RichText::new(error)
@@ -1499,7 +1457,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1060.0, 820.0])
+            .with_inner_size([900.0, 700.0])
             .with_min_inner_size([760.0, 760.0])
             .with_title("CleaNox"),
         ..Default::default()
