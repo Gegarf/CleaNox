@@ -614,6 +614,8 @@ impl AudioNdbApp {
 impl eframe::App for AudioNdbApp {
     /// Dessine l'interface et traite les interactions de l'utilisateur.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+ //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes 
+        
         self.poll_workers();
         ctx.request_repaint_after(Duration::from_millis(100));
 
@@ -883,7 +885,7 @@ impl eframe::App for AudioNdbApp {
                                             RichText::new(if self.scan_receiver.is_some() {
                                                 "Analyse en cours…"
                                             } else {
-                                                "Aucun résultat à afficher. Lancez une analyse."
+                                                "Aucun résultat à afficher, lancez une analyse."
                                             })
                                             .color(colors.muted),
                                         );
@@ -1641,7 +1643,7 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([900.0, 900.0])
-            .with_min_inner_size([760.0, 760.0])
+            .with_min_inner_size([900.0, 760.0])
             .with_title("CleaNox"),
         ..Default::default()
     };
@@ -1659,3 +1661,4 @@ fn main() -> eframe::Result<()> {
         }),
     )
 }
+
