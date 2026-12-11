@@ -1452,30 +1452,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     ctx.set_style(style);
 }
 
-/// Configure puis démarre la fenêtre native de CleaNox.
-fn main() -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 700.0])
-            .with_min_inner_size([760.0, 760.0])
-            .with_title("CleaNox"),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "CleaNox",
-        options,
-        Box::new(|creation_context| {
-            let mut style = egui::Style::default();
-            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-            style.spacing.button_padding = egui::vec2(12.0, 8.0);
-            style.spacing.interact_size = egui::vec2(40.0, 38.0);
-            creation_context.egui_ctx.set_style(style);
-            apply_theme(&creation_context.egui_ctx, true);
-            Ok(Box::new(AudioNdbApp::default()))
-        }),
-    )
-}
+
 
 /// Parcourt récursivement un dossier et collecte les fichiers ciblés et les erreurs d'accès.
 fn scan_directory(
@@ -1656,4 +1633,29 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     let month = month_prime + if month_prime < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
     (year, month, day)
+}
+
+/// Configure puis démarre la fenêtre native de CleaNox.
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([900.0, 900.0])
+            .with_min_inner_size([760.0, 760.0])
+            .with_title("CleaNox"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "CleaNox",
+        options,
+        Box::new(|creation_context| {
+            let mut style = egui::Style::default();
+            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            style.spacing.interact_size = egui::vec2(40.0, 38.0);
+            creation_context.egui_ctx.set_style(style);
+            apply_theme(&creation_context.egui_ctx, true);
+            Ok(Box::new(AudioNdbApp::default()))
+        }),
+    )
 }
