@@ -1,7 +1,7 @@
 # CleaNox
 
-Application de bureau Rust avec interface graphique pour rechercher les fichiers
-`audio.ndf` et `video_*.wmv` dans une arborescence.
+Application de bureau Rust avec interface graphique pour rechercher et supprimer des fichiers
+`audio.ndf` et `*.wmv` dans une arborescence de fichiers.
 
 ## Utilisation
 
@@ -14,14 +14,3 @@ Application de bureau Rust avec interface graphique pour rechercher les fichiers
 
 L'analyse et la suppression sont exécutées en arrière-plan pour garder
 l'interface réactive. Les liens symboliques de dossiers ne sont pas suivis.
-
-## Compilation sous Windows
-
-Installez Rust stable avec la cible MSVC et les outils de compilation Visual
-Studio, puis lancez dans PowerShell depuis ce dossier :
-
-```powershell
-cargo build --release
-```
-
-L'application est générée dans `target\release\CleaNox.exe`.
