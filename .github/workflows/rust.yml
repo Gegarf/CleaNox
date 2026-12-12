@@ -23,6 +23,6 @@ jobs:
       - name: Publier le .exe sur la Release
         uses: softprops/action-gh-release@v3
         with:
-          files: target/x86_64-pc-windows-msvc/release/cleanox.exe
+          files: target/x86_64-pc-windows-msvc/release/CleaNox.exe
           generate_release_notes: true
           overwrite_files: true
