@@ -1,15 +1,14 @@
-name: Release Windows
+name: Build Windows sur Release
 
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types: [created, published]
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,12 +17,12 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Compiler le .exe
+      - name: Compiler le binaire Windows
         run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Publier la Release
+      - name: Publier le .exe sur la Release
         uses: softprops/action-gh-release@v3
         with:
-          files: target/x86_64-pc-windows-msvc/release/CleaNox.exe
-          generate_release_notes: false
+          files: target/x86_64-pc-windows-msvc/release/cleanox.exe
+          generate_release_notes: true
           overwrite_files: true
