@@ -11,6 +11,9 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
 rfd = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
 wgpu = { version = "24", default-features = false, features = ["dx12"] }
 
 [build-dependencies]

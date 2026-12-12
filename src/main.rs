@@ -140,6 +140,11 @@ struct DeleteOutcome {
     errors: Vec<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+}
+
 enum PatternAction {
     Save,
     Cancel,
@@ -151,6 +156,9 @@ struct AudioNdbApp {
     folder: String,
     dark_mode: bool,
     options_open: bool,
+    help_open: bool,
+    update_check_receiver: Option<Receiver<Result<String, String>>>,
+    update_status: Option<String>,
     file_patterns: Vec<String>,
     new_pattern: String,
     editing_pattern: Option<usize>,
@@ -203,6 +211,9 @@ impl Default for AudioNdbApp {
             folder,
             dark_mode: true,
             options_open: false,
+            help_open: false,
+            update_check_receiver: None,
+            update_status: None,
             file_patterns,
             new_pattern: String::new(),
             editing_pattern: None,
@@ -566,6 +577,24 @@ impl AudioNdbApp {
 
     /// Récupère les résultats des tâches de fond et met à jour l'état affiché.
     fn poll_workers(&mut self) {
+        let update_result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
+        match update_result {
+            Some(Ok(Ok(status))) => {
+                self.update_check_receiver = None;
+                self.update_status = Some(status);
+            }
+            Some(Ok(Err(error))) => {
+                self.update_check_receiver = None;
+                self.update_status = Some(format!("Vérification impossible : {error}"));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.update_check_receiver = None;
+                self.update_status =
+                    Some("La vérification s'est interrompue de façon inattendue.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
         let scan_result = self.scan_receiver.as_ref().map(Receiver::try_recv);
         match scan_result {
             Some(Ok(outcome)) => {
@@ -598,6 +627,20 @@ impl AudioNdbApp {
         }
     }
 
+    fn check_for_updates(&mut self) {
+        if self.update_check_receiver.is_some() {
+            return;
+        }
+
+        self.update_status = Some("Vérification en cours…".to_owned());
+        let (sender, receiver) = mpsc::channel();
+        self.update_check_receiver = Some(receiver);
+        thread::spawn(move || {
+            let result = check_latest_release();
+            let _ = sender.send(result);
+        });
+    }
+
     /// Ouvre le sélecteur de dossier, en partant du dossier actuellement saisi.
     fn choose_folder(&mut self) {
         let mut picker = rfd::FileDialog::new();
@@ -614,8 +657,8 @@ impl AudioNdbApp {
 impl eframe::App for AudioNdbApp {
     /// Dessine l'interface et traite les interactions de l'utilisateur.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
- //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes 
-        
+        //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes
+
         self.poll_workers();
         ctx.request_repaint_after(Duration::from_millis(100));
 
@@ -662,6 +705,21 @@ impl eframe::App for AudioNdbApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let help_response = ui
+                                            .add(
+                                                egui::Button::new("")
+                                                .fill(colors.control)
+                                                .min_size(egui::vec2(38.0, 38.0)),
+                                            )
+                                            .on_hover_text("À propos de");
+                                        paint_about_icon(
+                                            ui.painter(),
+                                            help_response.rect,
+                                            colors.text,
+                                        );
+                                        if help_response.clicked() {
+                                            self.help_open = true;
+                                        }
                                         let (icon, tooltip) = if self.dark_mode {
                                             (true, "Passer en mode clair")
                                         } else {
@@ -1302,7 +1360,93 @@ impl eframe::App for AudioNdbApp {
                 });
             self.options_open = is_open;
         }
+
+        if self.help_open {
+            let mut is_open = self.help_open;
+            egui::Window::new("À propos de CleaNox")
+                .collapsible(false)
+                .fixed_size(egui::vec2(480.0, 260.0))
+                .open(&mut is_open)
+                .frame(
+                    egui::Frame::new()
+                        .fill(colors.background)
+                        .stroke(egui::Stroke::new(1.0_f32, colors.control))
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(egui::Margin::same(16)),
+                )
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("CleaNox")
+                            .size(18.0)
+                            .strong()
+                            .color(colors.accent),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                                .strong()
+                                .color(colors.text),
+                        );
+                        let checking = self.update_check_receiver.is_some();
+                        if ui
+                            .add_enabled(
+                                !checking,
+                                action_button(
+                                    "Vérifier les mises à jour",
+                                    colors.accent,
+                                    colors.accent_text,
+                                    190.0,
+                                ),
+                            )
+                            .clicked()
+                        {
+                            self.check_for_updates();
+                        }
+                    });
+                    if let Some(status) = &self.update_status {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(status).color(colors.muted));
+                    }
+                    ui.add_space(14.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    ui.hyperlink_to(
+                        "Projet et versions sur GitHub",
+                        "https://github.com/Gegarf/CleaNox",
+                    );
+                });
+            self.help_open = is_open;
+        }
     }
+}
+
+fn check_latest_release() -> Result<String, String> {
+    let release = reqwest::blocking::Client::builder()
+        .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|error| error.to_string())?
+        .get("https://api.github.com/repos/Gegarf/CleaNox/releases/latest")
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(|response| response.json::<GitHubRelease>())
+        .map_err(|error| error.to_string())?;
+
+    let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|error| format!("version publiée invalide : {error}"))?;
+    let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("la version définie dans Cargo.toml doit être valide");
+
+    Ok(match latest.cmp(&current) {
+        std::cmp::Ordering::Greater => {
+            format!("Une mise à jour est disponible : version {latest}.")
+        }
+        std::cmp::Ordering::Equal => "CleaNox est à jour.".to_owned(),
+        std::cmp::Ordering::Less => {
+            format!("Cette installation est plus récente que la version publiée ({latest}).")
+        }
+    })
 }
 
 fn stat_card(
@@ -1351,6 +1495,20 @@ fn paint_warning_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32)
         "!",
         egui::FontId::proportional(22.0),
         color,
+    );
+}
+
+fn paint_about_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let center = rect.center();
+    painter.circle_filled(center, 9.0, color.gamma_multiply(0.16));
+    painter.circle_stroke(center, 8.0, egui::Stroke::new(1.6_f32, color));
+    painter.circle_filled(center + egui::vec2(0.0, -3.2), 1.1, color);
+    painter.line_segment(
+        [
+            center + egui::vec2(0.0, -0.5),
+            center + egui::vec2(0.0, 4.0),
+        ],
+        egui::Stroke::new(1.8_f32, color),
     );
 }
 
@@ -1453,8 +1611,6 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     };
     ctx.set_style(style);
 }
-
-
 
 /// Parcourt récursivement un dossier et collecte les fichiers ciblés et les erreurs d'accès.
 fn scan_directory(
@@ -1661,4 +1817,3 @@ fn main() -> eframe::Result<()> {
         }),
     )
 }
-
