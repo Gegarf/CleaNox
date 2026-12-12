@@ -1,8 +1,8 @@
 [package]
 name = "cleanox"
-version = "0.1.0"
-edition = "2024"
-description = "Recherche et suppression des fichiers audio.ndb"
+version = "1.0.0"
+edition = "2026"
+description = "Recherche et suppression des fichiers bruts"
 
 [[bin]]
 name = "CleaNox"
