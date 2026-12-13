@@ -143,6 +143,18 @@ struct DeleteOutcome {
 #[derive(serde::Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(serde::Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+struct AvailableUpdate {
+    version: semver::Version,
+    download_url: String,
 }
 
 enum PatternAction {
@@ -157,8 +169,11 @@ struct AudioNdbApp {
     dark_mode: bool,
     options_open: bool,
     help_open: bool,
-    update_check_receiver: Option<Receiver<Result<String, String>>>,
+    update_check_receiver: Option<Receiver<Result<Option<AvailableUpdate>, String>>>,
+    update_download_receiver: Option<Receiver<Result<(), String>>>,
+    available_update: Option<AvailableUpdate>,
     update_status: Option<String>,
+    update_should_exit: bool,
     file_patterns: Vec<String>,
     new_pattern: String,
     editing_pattern: Option<usize>,
@@ -213,7 +228,10 @@ impl Default for AudioNdbApp {
             options_open: false,
             help_open: false,
             update_check_receiver: None,
+            update_download_receiver: None,
+            available_update: None,
             update_status: None,
+            update_should_exit: false,
             file_patterns,
             new_pattern: String::new(),
             editing_pattern: None,
@@ -579,18 +597,48 @@ impl AudioNdbApp {
     fn poll_workers(&mut self) {
         let update_result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
         match update_result {
-            Some(Ok(Ok(status))) => {
+            Some(Ok(Ok(Some(update)))) => {
                 self.update_check_receiver = None;
-                self.update_status = Some(status);
+                self.available_update = Some(update);
+                self.update_status = None;
+            }
+            Some(Ok(Ok(None))) => {
+                self.update_check_receiver = None;
+                self.available_update = None;
+                self.update_status = Some("CleaNox est à jour.".to_owned());
             }
             Some(Ok(Err(error))) => {
                 self.update_check_receiver = None;
+                self.available_update = None;
                 self.update_status = Some(format!("Vérification impossible : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.update_check_receiver = None;
+                self.available_update = None;
+                self.update_status = Some("La vérification des mises à jour a échoué.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let download_result = self
+            .update_download_receiver
+            .as_ref()
+            .map(Receiver::try_recv);
+        match download_result {
+            Some(Ok(Ok(()))) => {
+                self.update_download_receiver = None;
                 self.update_status =
-                    Some("La vérification s'est interrompue de façon inattendue.".to_owned());
+                    Some("Mise à jour téléchargée. Redémarrage pour l’installer…".to_owned());
+                self.update_should_exit = true;
+            }
+            Some(Ok(Err(error))) => {
+                self.update_download_receiver = None;
+                self.update_status = Some(format!("Échec de la mise à jour : {error}"));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.update_download_receiver = None;
+                self.update_status =
+                    Some("Le téléchargement de la mise à jour a échoué.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
@@ -628,15 +676,36 @@ impl AudioNdbApp {
     }
 
     fn check_for_updates(&mut self) {
-        if self.update_check_receiver.is_some() {
+        if self.update_check_receiver.is_some() || self.update_download_receiver.is_some() {
             return;
         }
 
+        self.available_update = None;
         self.update_status = Some("Vérification en cours…".to_owned());
         let (sender, receiver) = mpsc::channel();
         self.update_check_receiver = Some(receiver);
         thread::spawn(move || {
             let result = check_latest_release();
+            let _ = sender.send(result);
+        });
+    }
+
+    fn download_update(&mut self) {
+        if self.update_download_receiver.is_some() {
+            return;
+        }
+        let Some(download_url) = self
+            .available_update
+            .as_ref()
+            .map(|update| update.download_url.clone())
+        else {
+            return;
+        };
+        self.update_status = Some("Téléchargement de la mise à jour…".to_owned());
+        let (sender, receiver) = mpsc::channel();
+        self.update_download_receiver = Some(receiver);
+        thread::spawn(move || {
+            let result = download_and_install_update(&download_url);
             let _ = sender.send(result);
         });
     }
@@ -660,6 +729,10 @@ impl eframe::App for AudioNdbApp {
         //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes
 
         self.poll_workers();
+        if self.update_should_exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         ctx.request_repaint_after(Duration::from_millis(100));
 
         let now = SystemTime::now();
@@ -1147,8 +1220,10 @@ impl eframe::App for AudioNdbApp {
         if self.options_open {
             let mut is_open = self.options_open;
             egui::Window::new("Options des fichiers")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
-                .fixed_size(egui::vec2(480.0, 480.0))
+                .resizable(false)
+                .default_width(480.0)
                 .open(&mut is_open)
                 .frame(
                     egui::Frame::new()
@@ -1158,10 +1233,25 @@ impl eframe::App for AudioNdbApp {
                         .inner_margin(egui::Margin::same(16)),
                 )
                 .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("Préférences")
+                            .size(22.0)
+                            .strong()
+                            .color(colors.text),
+                    );
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new("Choisissez les types de fichiers à détecter.")
+                            .size(12.0)
+                            .color(colors.muted),
+                    );
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Types de fichiers")
-                                .size(17.0)
+                            RichText::new("TYPES DE FICHIERS")
+                                .size(11.0)
                                 .strong()
                                 .color(colors.accent),
                         );
@@ -1364,8 +1454,10 @@ impl eframe::App for AudioNdbApp {
         if self.help_open {
             let mut is_open = self.help_open;
             egui::Window::new("À propos de CleaNox")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
-                .fixed_size(egui::vec2(480.0, 260.0))
+                .resizable(false)
+                .default_width(440.0)
                 .open(&mut is_open)
                 .frame(
                     egui::Frame::new()
@@ -1375,53 +1467,96 @@ impl eframe::App for AudioNdbApp {
                         .inner_margin(egui::Margin::same(16)),
                 )
                 .show(ctx, |ui| {
-                    ui.label(
-                        RichText::new("CleaNox")
-                            .size(18.0)
-                            .strong()
-                            .color(colors.accent),
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    let mut install_update = false;
+                    ui.set_min_width(380.0);
+                    ui.vertical_centered(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                        paint_about_icon(ui.painter(), icon_rect, colors.accent);
+                        ui.add_space(8.0);
                         ui.label(
-                            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                            RichText::new("CleaNox")
+                                .size(25.0)
                                 .strong()
                                 .color(colors.text),
                         );
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new("Repérez et supprimez les fichiers inutiles.")
+                                .size(13.0)
+                                .color(colors.muted),
+                        );
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
+                                .size(11.0)
+                                .strong()
+                                .color(colors.accent),
+                        );
+                        ui.add_space(14.0);
                         let checking = self.update_check_receiver.is_some();
-                        if ui
-                            .add_enabled(
-                                !checking,
-                                action_button(
-                                    "Vérifier les mises à jour",
-                                    colors.accent,
-                                    colors.accent_text,
-                                    190.0,
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.check_for_updates();
+                        let downloading = self.update_download_receiver.is_some();
+                        if let Some(update) = &self.available_update {
+                            ui.label(format!("La version {} est disponible.", update.version));
+                            install_update = ui
+                                .add_enabled(
+                                    !downloading,
+                                    action_button(
+                                        if downloading {
+                                            "Téléchargement…"
+                                        } else {
+                                            "Installer la mise à jour"
+                                        },
+                                        colors.accent,
+                                        colors.accent_text,
+                                        250.0,
+                                    ),
+                                )
+                                .clicked();
+                        } else {
+                            if ui
+                                .add_enabled(
+                                    !checking && !downloading,
+                                    action_button(
+                                        if checking {
+                                            "Vérification en cours…"
+                                        } else {
+                                            "Vérifier les mises à jour"
+                                        },
+                                        colors.accent,
+                                        colors.accent_text,
+                                        250.0,
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.check_for_updates();
+                            }
                         }
+                        if let Some(status) = &self.update_status {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(status).color(colors.muted));
+                        }
+                        ui.add_space(14.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.hyperlink_to(
+                            "Projet et versions sur GitHub",
+                            "https://github.com/Gegarf/CleaNox",
+                        );
                     });
-                    if let Some(status) = &self.update_status {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(status).color(colors.muted));
+                    if install_update {
+                        self.download_update();
                     }
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(10.0);
-                    ui.hyperlink_to(
-                        "Projet et versions sur GitHub",
-                        "https://github.com/Gegarf/CleaNox",
-                    );
                 });
             self.help_open = is_open;
         }
     }
 }
 
-fn check_latest_release() -> Result<String, String> {
+fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
     let release = reqwest::blocking::Client::builder()
         .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
@@ -1438,15 +1573,113 @@ fn check_latest_release() -> Result<String, String> {
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .expect("la version définie dans Cargo.toml doit être valide");
 
-    Ok(match latest.cmp(&current) {
-        std::cmp::Ordering::Greater => {
-            format!("Une mise à jour est disponible : version {latest}.")
+    if latest <= current {
+        return Ok(None);
+    }
+
+    let download_url = release
+        .assets
+        .into_iter()
+        .find(|asset| asset.name == "CleaNox.exe")
+        .map(|asset| asset.browser_download_url)
+        .ok_or_else(|| "le fichier CleaNox.exe est absent de la dernière publication".to_owned())?;
+    Ok(Some(AvailableUpdate {
+        version: latest,
+        download_url,
+    }))
+}
+
+#[cfg(windows)]
+fn download_and_install_update(url: &str) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let executable_name = executable
+        .file_name()
+        .ok_or_else(|| "nom de l’exécutable introuvable".to_owned())?
+        .to_string_lossy();
+    let parent = executable
+        .parent()
+        .ok_or_else(|| "dossier de l’exécutable introuvable".to_owned())?;
+    let process_id = std::process::id();
+    let downloaded = parent.join(format!("{executable_name}.download-{process_id}"));
+    let updater = parent.join(format!("{executable_name}.update-{process_id}.ps1"));
+
+    let download_result = (|| {
+        let response = reqwest::blocking::Client::builder()
+            .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|error| error.to_string())?
+            .get(url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .map_err(|error| error.to_string())?;
+        let mut file = fs::File::create(&downloaded).map_err(|error| error.to_string())?;
+        let mut response = response;
+        io::copy(&mut response, &mut file).map_err(|error| error.to_string())?;
+        file.sync_all().map_err(|error| error.to_string())?;
+        drop(file);
+
+        let mut signature = [0; 2];
+        fs::File::open(&downloaded)
+            .and_then(|mut file| file.read_exact(&mut signature))
+            .map_err(|error| error.to_string())?;
+        if signature != *b"MZ" {
+            return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
         }
-        std::cmp::Ordering::Equal => "CleaNox est à jour.".to_owned(),
-        std::cmp::Ordering::Less => {
-            format!("Cette installation est plus récente que la version publiée ({latest}).")
-        }
-    })
+        Ok(())
+    })();
+    if let Err(error) = download_result {
+        let _ = fs::remove_file(&downloaded);
+        return Err(error);
+    }
+
+    let script = r#"
+param([int]$processId, [string]$downloadedPath, [string]$targetPath)
+$ErrorActionPreference = 'Stop'
+try {
+    Wait-Process -Id $processId -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $downloadedPath -Destination $targetPath -Force
+    Start-Process -FilePath $targetPath
+    Remove-Item -LiteralPath $PSCommandPath -Force
+} catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'CleaNox - mise à jour') | Out-Null
+}
+"#;
+    if let Err(error) = fs::write(&updater, script) {
+        let _ = fs::remove_file(&downloaded);
+        return Err(error.to_string());
+    }
+    let spawn_result = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&updater)
+        .arg(process_id.to_string())
+        .arg(&downloaded)
+        .arg(&executable)
+        .creation_flags(0x08000000)
+        .spawn();
+    if let Err(error) = spawn_result {
+        let _ = fs::remove_file(&downloaded);
+        let _ = fs::remove_file(&updater);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn download_and_install_update(_url: &str) -> Result<(), String> {
+    Err("l’installation automatique est disponible uniquement sous Windows".to_owned())
 }
 
 fn stat_card(
