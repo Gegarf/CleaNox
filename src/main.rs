@@ -222,7 +222,7 @@ impl Default for AudioNdbApp {
             }
         };
         let settings_error = (!settings_errors.is_empty()).then(|| settings_errors.join("\n"));
-        Self {
+        let mut app = Self {
             folder,
             dark_mode: true,
             options_open: false,
@@ -244,7 +244,9 @@ impl Default for AudioNdbApp {
             scan_receiver: None,
             delete_receiver: None,
             confirm_delete: false,
-        }
+        };
+        app.check_for_updates();
+        app
     }
 }
 
@@ -1098,111 +1100,60 @@ impl eframe::App for AudioNdbApp {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .fixed_size(egui::vec2(430.0, 300.0))
+                .default_width(430.0)
                 .open(&mut is_open)
-                .frame(
-                    egui::Frame::new()
-                        .fill(colors.panel)
-                        .stroke(egui::Stroke::new(1.0_f32, colors.control))
-                        .corner_radius(egui::CornerRadius::same(16))
-                        .inner_margin(egui::Margin::same(20))
-                        .shadow(egui::Shadow {
-                            offset: [0, 8],
-                            blur: 24,
-                            spread: 2,
-                            color: Color32::from_black_alpha(if self.dark_mode { 110 } else { 45 }),
-                        }),
-                )
+                .frame(popup_frame(ctx, &colors, self.dark_mode))
                 .show(ctx, |ui| {
-                    ui.set_min_width(390.0);
-                    ui.horizontal(|ui| {
-                        let icon_rect =
-                            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(44.0, 44.0));
-                        paint_warning_icon(ui.painter(), icon_rect, colors.danger);
-                        ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-
-                        ui.add_space(10.0);
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new("Confirmer la suppression")
-                                    .size(18.0)
-                                    .strong()
-                                    .color(colors.text),
-                            );
-                            ui.label(
-                                RichText::new(format!("{} fichier(s) concerné(s)", count))
-                                    .size(13.0)
-                                    .color(colors.muted),
-                            );
-                        });
-                    });
-
-                    ui.add_space(14.0);
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(
-                            colors.danger.r(),
-                            colors.danger.g(),
-                            colors.danger.b(),
-                            if self.dark_mode { 28 } else { 18 },
-                        ))
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            colors.danger.gamma_multiply(0.55),
-                        ))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(14, 12))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new(format!("{count}"))
-                                    .size(28.0)
-                                    .strong()
-                                    .color(colors.danger),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "Vous allez supprimer {}.",
-                                    self.mode.description()
-                                ))
+                    ui.set_min_width(398.0);
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Suppression définitive")
+                                .size(18.0)
                                 .strong()
-                                .color(colors.text),
-                            );
-                        });
-
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
+                                .color(colors.danger),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(format!("{count} fichier(s) concerné(s)."));
+                        ui.label(
+                            RichText::new(format!(
+                                "Vous allez supprimer {}.",
+                                self.mode.description()
+                            ))
+                            .size(12.0)
+                            .color(colors.muted),
+                        );
                         ui.label(
                             RichText::new("Cette action est irréversible.")
-                                .size(12.0)
+                                .size(11.0)
                                 .color(colors.error),
                         );
-                    });
-
-                    ui.add_space(18.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(action_button(
-                                "Supprimer définitivement",
-                                colors.danger,
-                                colors.button_text,
-                                220.0,
-                            ))
-                            .clicked()
-                        {
-                            confirmed = true;
-                            close_requested = true;
-                        }
-                        if ui
-                            .add(action_button(
-                                "Annuler",
-                                colors.control,
-                                colors.button_text,
-                                120.0,
-                            ))
-                            .clicked()
-                        {
-                            close_requested = true;
-                        }
+                        ui.add_space(16.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(action_button(
+                                    "Annuler",
+                                    colors.control,
+                                    colors.button_text,
+                                    120.0,
+                                ))
+                                .clicked()
+                            {
+                                close_requested = true;
+                            }
+                            if ui
+                                .add(action_button(
+                                    "Supprimer définitivement",
+                                    colors.danger,
+                                    colors.button_text,
+                                    210.0,
+                                ))
+                                .clicked()
+                            {
+                                confirmed = true;
+                                close_requested = true;
+                            }
+                        });
                     });
                 });
             if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -1219,35 +1170,21 @@ impl eframe::App for AudioNdbApp {
 
         if self.options_open {
             let mut is_open = self.options_open;
-            egui::Window::new("Options des fichiers")
+            egui::Window::new(RichText::new("Options").color(colors.muted))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
-                .default_width(480.0)
+                .default_width(560.0)
                 .open(&mut is_open)
-                .frame(
-                    egui::Frame::new()
-                        .fill(colors.background)
-                        .stroke(egui::Stroke::new(1.0_f32, colors.control))
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(16)),
-                )
+                .frame(popup_frame(ctx, &colors, self.dark_mode).fill(colors.background))
                 .show(ctx, |ui| {
-                    ui.label(
-                        RichText::new("Préférences")
-                            .size(22.0)
-                            .strong()
-                            .color(colors.text),
+                    ui.set_min_width(528.0);
+                    popup_heading(
+                        ui,
+                        "Préférences",
+                        "Choisissez les types de fichiers à détecter.",
+                        &colors,
                     );
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new("Choisissez les types de fichiers à détecter.")
-                            .size(12.0)
-                            .color(colors.muted),
-                    );
-                    ui.add_space(12.0);
-                    ui.separator();
-                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("TYPES DE FICHIERS")
@@ -1322,10 +1259,10 @@ impl eframe::App for AudioNdbApp {
                         );
                     } else {
                         let mut action = None;
-                                egui::ScrollArea::vertical()
-                                    .auto_shrink([false, true])
-                                    .max_height(210.0)
-                                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .max_height(160.0)
+                            .show(ui, |ui| {
                                         for (index, pattern) in
                                             self.file_patterns.iter().enumerate()
                                         {
@@ -1453,7 +1390,7 @@ impl eframe::App for AudioNdbApp {
 
         if self.help_open {
             let mut is_open = self.help_open;
-            egui::Window::new("À propos de CleaNox")
+            egui::Window::new(RichText::new("À propos de CleaNox").color(colors.muted))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
@@ -1472,13 +1409,13 @@ impl eframe::App for AudioNdbApp {
                     ui.vertical_centered(|ui| {
                         let (icon_rect, _) =
                             ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
-                        paint_about_icon(ui.painter(), icon_rect, colors.accent);
+                        paint_about_icon(ui.painter(), icon_rect, colors.highlight);
                         ui.add_space(8.0);
                         ui.label(
                             RichText::new("CleaNox")
                                 .size(25.0)
                                 .strong()
-                                .color(colors.text),
+                                .color(colors.highlight),
                         );
                         ui.add_space(3.0);
                         ui.label(
@@ -1493,10 +1430,9 @@ impl eframe::App for AudioNdbApp {
                             RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
                                 .size(11.0)
                                 .strong()
-                                .color(colors.accent),
+                                .color(colors.highlight),
                         );
                         ui.add_space(14.0);
-                        let checking = self.update_check_receiver.is_some();
                         let downloading = self.update_download_receiver.is_some();
                         if let Some(update) = &self.available_update {
                             ui.label(format!("La version {} est disponible.", update.version));
@@ -1515,25 +1451,6 @@ impl eframe::App for AudioNdbApp {
                                     ),
                                 )
                                 .clicked();
-                        } else {
-                            if ui
-                                .add_enabled(
-                                    !checking && !downloading,
-                                    action_button(
-                                        if checking {
-                                            "Vérification en cours…"
-                                        } else {
-                                            "Vérifier les mises à jour"
-                                        },
-                                        colors.accent,
-                                        colors.accent_text,
-                                        250.0,
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                self.check_for_updates();
-                            }
                         }
                         if let Some(status) = &self.update_status {
                             ui.add_space(8.0);
@@ -1551,6 +1468,9 @@ impl eframe::App for AudioNdbApp {
                         self.download_update();
                     }
                 });
+            if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                is_open = false;
+            }
             self.help_open = is_open;
         }
     }
@@ -1709,28 +1629,6 @@ fn action_button(label: &str, fill: Color32, text_color: Color32, width: f32) ->
         .min_size(egui::vec2(width, 38.0))
 }
 
-fn paint_warning_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
-    painter.circle_filled(
-        rect.center(),
-        rect.width().min(rect.height()) * 0.5,
-        color.gamma_multiply(0.18),
-    );
-    painter.circle_stroke(
-        rect.center(),
-        rect.width().min(rect.height()) * 0.38,
-        egui::Stroke::new(2.0_f32, color),
-    );
-
-    let center = rect.center();
-    painter.text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        "!",
-        egui::FontId::proportional(22.0),
-        color,
-    );
-}
-
 fn paint_about_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
     let center = rect.center();
     painter.circle_filled(center, 9.0, color.gamma_multiply(0.16));
@@ -1822,6 +1720,30 @@ fn file_table_header(ui: &mut egui::Ui, colors: &ThemeColors) {
     });
 }
 
+fn popup_frame(ctx: &egui::Context, colors: &ThemeColors, dark: bool) -> egui::Frame {
+    let _ = ctx;
+    egui::Frame::new()
+        .fill(colors.panel)
+        .stroke(egui::Stroke::new(1.0_f32, colors.control))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(16))
+        .shadow(egui::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 2,
+            color: Color32::from_black_alpha(if dark { 110 } else { 45 }),
+        })
+}
+
+fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, colors: &ThemeColors) {
+    ui.label(RichText::new(title).size(22.0).strong().color(colors.text));
+    ui.add_space(3.0);
+    ui.label(RichText::new(subtitle).size(12.0).color(colors.muted));
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+}
+
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     let colors = ThemeColors::new(dark);
     let mut style = (*ctx.style()).clone();
@@ -1830,9 +1752,18 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Visuals::light()
     };
+    style.visuals.panel_fill = colors.panel;
+    style.visuals.window_fill = colors.panel;
+    style.visuals.window_shadow = egui::Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 2,
+        color: Color32::from_black_alpha(if dark { 110 } else { 45 }),
+    };
     style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
     style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
     style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
+    style.visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
     style.visuals.widgets.noninteractive.bg_fill = colors.panel;
     style.visuals.widgets.inactive.bg_fill = colors.row;
     style.visuals.widgets.hovered.bg_fill = colors.control;
