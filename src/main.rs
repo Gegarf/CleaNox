@@ -1460,7 +1460,7 @@ impl eframe::App for AudioNdbApp {
                         ui.separator();
                         ui.add_space(6.0);
                         ui.hyperlink_to(
-                            "Projet et versions sur GitHub",
+                            "Découvrir le projet sur GitHub",
                             "https://github.com/Gegarf/CleaNox",
                         );
                     });
