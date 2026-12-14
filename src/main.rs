@@ -222,7 +222,7 @@ impl Default for AudioNdbApp {
             }
         };
         let settings_error = (!settings_errors.is_empty()).then(|| settings_errors.join("\n"));
-        let mut app = Self {
+        Self {
             folder,
             dark_mode: true,
             options_open: false,
@@ -244,9 +244,7 @@ impl Default for AudioNdbApp {
             scan_receiver: None,
             delete_receiver: None,
             confirm_delete: false,
-        };
-        app.check_for_updates();
-        app
+        }
     }
 }
 
@@ -780,17 +778,26 @@ impl eframe::App for AudioNdbApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let update_available = self.available_update.is_some();
                                         let help_response = ui
                                             .add(
                                                 egui::Button::new("")
-                                                .fill(colors.control)
+                                                .fill(if update_available {
+                                                    colors.highlight
+                                                } else {
+                                                    colors.control
+                                                })
                                                 .min_size(egui::vec2(38.0, 38.0)),
                                             )
                                             .on_hover_text("À propos de");
                                         paint_about_icon(
                                             ui.painter(),
                                             help_response.rect,
-                                            colors.text,
+                                            if update_available {
+                                                colors.background
+                                            } else {
+                                                colors.text
+                                            },
                                         );
                                         if help_response.clicked() {
                                             self.help_open = true;
@@ -1977,7 +1984,9 @@ fn main() -> eframe::Result<()> {
             style.spacing.interact_size = egui::vec2(40.0, 38.0);
             creation_context.egui_ctx.set_style(style);
             apply_theme(&creation_context.egui_ctx, true);
-            Ok(Box::new(AudioNdbApp::default()))
+            let mut app = AudioNdbApp::default();
+            app.check_for_updates();
+            Ok(Box::new(app))
         }),
     )
 }
