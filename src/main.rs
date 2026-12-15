@@ -186,6 +186,7 @@ struct AudioNdbApp {
     scan_receiver: Option<Receiver<ScanOutcome>>,
     delete_receiver: Option<Receiver<DeleteOutcome>>,
     confirm_delete: bool,
+    window_centered: bool,
 }
 
 impl Default for AudioNdbApp {
@@ -244,6 +245,7 @@ impl Default for AudioNdbApp {
             scan_receiver: None,
             delete_receiver: None,
             confirm_delete: false,
+            window_centered: false,
         }
     }
 }
@@ -728,6 +730,13 @@ impl eframe::App for AudioNdbApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes
 
+        if !self.window_centered {
+            if let Some(command) = egui::ViewportCommand::center_on_screen(ctx) {
+                ctx.send_viewport_cmd(command);
+                self.window_centered = true;
+            }
+        }
+
         self.poll_workers();
         if self.update_should_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1181,38 +1190,18 @@ impl eframe::App for AudioNdbApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
-                .default_width(560.0)
+                .default_width(380.0)
+                .default_height(300.0)
                 .open(&mut is_open)
                 .frame(popup_frame(ctx, &colors, self.dark_mode).fill(colors.background))
                 .show(ctx, |ui| {
-                    ui.set_min_width(528.0);
-                    popup_heading(
-                        ui,
-                        "Préférences",
-                        "Choisissez les types de fichiers à détecter.",
-                        &colors,
+                    ui.set_min_width(348.0);
+                    ui.label(
+                        RichText::new("TYPES DE FICHIERS")
+                            .size(11.0)
+                            .strong()
+                            .color(colors.accent),
                     );
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("TYPES DE FICHIERS")
-                                .size(11.0)
-                                .strong()
-                                .color(colors.accent),
-                        );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} motif(s)",
-                                        self.file_patterns.len()
-                                    ))
-                                    .small()
-                                    .color(colors.muted),
-                                );
-                            },
-                        );
-                    });
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Ajoutez des noms ou motifs de fichiers à détecter.")
@@ -1220,7 +1209,7 @@ impl eframe::App for AudioNdbApp {
                     );
                     ui.add_space(12.0);
                     let control_height = ui.spacing().interact_size.y;
-                    let pattern_width = 220.0;
+                    let pattern_width = 120.0;
                     let action_width = 96.0;
                     let add_input_width =
                         pattern_width + action_width + ui.spacing().item_spacing.x;
@@ -1260,101 +1249,98 @@ impl eframe::App for AudioNdbApp {
                     ui.add_space(6.0);
 
                     if self.file_patterns.is_empty() {
-                        ui.label(
-                            RichText::new("Aucun motif configuré.")
-                                .color(colors.muted),
-                        );
+                        ui.label(RichText::new("Aucun motif configuré.").color(colors.muted));
                     } else {
                         let mut action = None;
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
-                            .max_height(160.0)
+                            .max_height(120.0)
                             .show(ui, |ui| {
-                                        for (index, pattern) in
-                                            self.file_patterns.iter().enumerate()
-                                        {
-                                            let is_editing =
-                                                self.editing_pattern == Some(index);
-                                            ui.horizontal(|ui| {
-                                                    if is_editing {
-                                                        ui.add_sized(
-                                                            [pattern_width, control_height],
-                                                            egui::TextEdit::singleline(
-                                                                &mut self.pattern_draft,
-                                                            )
-                                                            .vertical_align(egui::Align::Center),
-                                                        );
-                                                        if ui
-                                                            .add_sized(
-                                                                [action_width, control_height],
-                                                                action_button(
-                                                                    "Enregistrer",
-                                                                    colors.accent,
-                                                                    colors.accent_text,
-                                                                    action_width,
-                                                                ),
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            action = Some(PatternAction::Save);
-                                                        }
-                                                        if ui
-                                                            .add_sized(
-                                                                [action_width, control_height],
-                                                                action_button(
-                                                                    "Annuler",
-                                                                    colors.control,
-                                                                    colors.button_text,
-                                                                    action_width,
-                                                                ),
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            action = Some(PatternAction::Cancel);
-                                                        }
-                                                    } else {
-                                                        ui.add_sized(
-                                                            [pattern_width, control_height],
-                                                            egui::Label::new(
-                                                                RichText::new(pattern)
-                                                                    .monospace()
-                                                                    .color(colors.text),
-                                                            ),
-                                                        );
-                                                        if ui
-                                                            .add_sized(
-                                                                [action_width, control_height],
-                                                                action_button(
-                                                                    "Modifier",
-                                                                    colors.control,
-                                                                    colors.button_text,
-                                                                    action_width,
-                                                                ),
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            action =
-                                                                Some(PatternAction::Edit(index));
-                                                        }
-                                                        if ui
-                                                            .add_sized(
-                                                                [action_width, control_height],
-                                                                action_button(
-                                                                    "Retirer",
-                                                                    colors.control,
-                                                                    colors.button_text,
-                                                                    action_width,
-                                                                ),
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            action =
-                                                                Some(PatternAction::Remove(index));
-                                                        }
-                                                    }
-                                            });
+                                for (index, pattern) in self.file_patterns.iter().enumerate() {
+                                    let is_editing = self.editing_pattern == Some(index);
+                                    ui.horizontal(|ui| {
+                                        if is_editing {
+                                            ui.add_sized(
+                                                [pattern_width, control_height],
+                                                egui::TextEdit::singleline(&mut self.pattern_draft)
+                                                    .vertical_align(egui::Align::Center),
+                                            );
+                                            if ui
+                                                .add_sized(
+                                                    [action_width, control_height],
+                                                    action_button(
+                                                        "Enregistrer",
+                                                        colors.accent,
+                                                        colors.accent_text,
+                                                        action_width,
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(PatternAction::Save);
+                                            }
+                                            if ui
+                                                .add_sized(
+                                                    [action_width, control_height],
+                                                    action_button(
+                                                        "Annuler",
+                                                        colors.control,
+                                                        colors.button_text,
+                                                        action_width,
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(PatternAction::Cancel);
+                                            }
+                                        } else {
+                                            egui::Frame::new()
+                                                .fill(colors.control.gamma_multiply(0.28))
+                                                .corner_radius(egui::CornerRadius::same(6))
+                                                .inner_margin(egui::Margin::symmetric(10, 7))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(pattern_width - 20.0);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(pattern)
+                                                                .monospace()
+                                                                .color(colors.text),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                });
+                                            if ui
+                                                .add_sized(
+                                                    [action_width, control_height],
+                                                    action_button(
+                                                        "Modifier",
+                                                        colors.control,
+                                                        colors.button_text,
+                                                        action_width,
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(PatternAction::Edit(index));
+                                            }
+                                            if ui
+                                                .add_sized(
+                                                    [action_width, control_height],
+                                                    action_button(
+                                                        "Retirer",
+                                                        colors.control,
+                                                        colors.button_text,
+                                                        action_width,
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(PatternAction::Remove(index));
+                                            }
                                         }
                                     });
+                                }
+                            });
                         match action {
                             Some(PatternAction::Save) => self.save_file_pattern_edit(),
                             Some(PatternAction::Cancel) => {
@@ -1373,14 +1359,6 @@ impl eframe::App for AudioNdbApp {
                             None => {}
                         }
                     }
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("* remplace une suite de caractères. Les modifications sont sauvegardées automatiquement.")
-                                .small()
-                                .color(colors.muted),
-                        );
-                    });
                     if let Some((message, is_error)) = &self.options_message {
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
@@ -1733,22 +1711,13 @@ fn popup_frame(ctx: &egui::Context, colors: &ThemeColors, dark: bool) -> egui::F
         .fill(colors.panel)
         .stroke(egui::Stroke::new(1.0_f32, colors.control))
         .corner_radius(egui::CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::symmetric(12, 12))
         .shadow(egui::Shadow {
             offset: [0, 8],
             blur: 24,
             spread: 2,
             color: Color32::from_black_alpha(if dark { 110 } else { 45 }),
         })
-}
-
-fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, colors: &ThemeColors) {
-    ui.label(RichText::new(title).size(22.0).strong().color(colors.text));
-    ui.add_space(3.0);
-    ui.label(RichText::new(subtitle).size(12.0).color(colors.muted));
-    ui.add_space(12.0);
-    ui.separator();
-    ui.add_space(10.0);
 }
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
@@ -1969,7 +1938,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 900.0])
+            .with_inner_size([900.0, 760.0])
             .with_min_inner_size([900.0, 760.0])
             .with_title("CleaNox"),
         ..Default::default()
