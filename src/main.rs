@@ -9,7 +9,6 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
-const UPDATE_AVAILABLE_COLOR: Color32 = Color32::from_rgb(255, 205, 91);
 
 struct ThemeColors {
     background: Color32,
@@ -792,7 +791,11 @@ impl eframe::App for AudioNdbApp {
                                         let help_response = ui
                                             .add(
                                                 egui::Button::new("")
-                                                .fill(colors.control)
+                                                .fill(if update_available {
+                                                    colors.highlight
+                                                } else {
+                                                    colors.control
+                                                })
                                                 .min_size(egui::vec2(38.0, 38.0)),
                                             )
                                             .on_hover_text("À propos de");
@@ -800,7 +803,7 @@ impl eframe::App for AudioNdbApp {
                                             ui.painter(),
                                             help_response.rect,
                                             if update_available {
-                                                UPDATE_AVAILABLE_COLOR
+                                                colors.background
                                             } else {
                                                 colors.text
                                             },
