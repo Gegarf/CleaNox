@@ -1,50 +1,63 @@
+<div align="center">
+
 # CleaNox
 
-CleaNox est une application de bureau pour rechercher et supprimer des fichiers dans une
-arborescence. Elle est destinée principalement à Windows. Les motifs par défaut sont
-`audio.ndf` et `*.wmv`. Vous pouvez les modifier dans **Options des fichiers**.
+**Retrouvez les fichiers audio et vidéo qui encombrent vos dossiers.**
 
-## Analyser un dossier
+[![Version 2.0.0][badge-version]](CHANGELOG.md)
+[![État de l’intégration continue sur main][badge-ci]][ci]
+[![Versions Windows sur GitHub][badge-windows]][releases]
+![Rust, édition 2024][badge-rust]
 
-1. Choisissez un dossier avec **Parcourir…** ou saisissez son chemin.
+[Installation](#installation) · [Utilisation](#utilisation) · [Mises à jour](#mises-à-jour) · [Changelog](CHANGELOG.md)
+
+<img src="docs/cleanox-analyse.png" alt="CleaNox affiche les fichiers trouvés, le critère de 90 jours et l’espace récupérable." width="960">
+
+<sub>Analyse d’un dossier de démonstration en thème sombre.</sub>
+
+</div>
+
+---
+
+- 🔎 **Repérez** les fichiers qui correspondent à vos motifs. Par défaut, CleaNox recherche les fichiers `audio.ndf` et `*.wmv`.
+- 📊 **Estimez** l’espace récupérable selon l’ancienneté des fichiers, avant de lancer une suppression.
+- ♻️ **Confirmez** la liste des fichiers à mettre à la corbeille et consultez le bilan de l’opération.
+
+## Installation
+
+Sous Windows x64, téléchargez **`CleaNox.exe`** depuis les [publications GitHub][releases]. Placez-le dans un dossier où vous pouvez écrire, puis lancez-le.
+
+## Utilisation
+
+1. Choisissez un dossier avec **Parcourir…**, ou saisissez son chemin.
 2. Cliquez sur **Analyser le dossier**. Les dates de modification s’affichent en heure locale.
-3. Choisissez le critère de suppression selon la date de modification.
+3. Choisissez un critère, puis cliquez sur **Supprimer**. Vérifiez le dossier, le nombre de fichiers, la taille et le critère dans la confirmation.
 
-   | Critère affiché | Fichiers concernés |
-   | --- | --- |
-   | Plus de 6 mois | Modifiés il y a au moins 180 jours |
-   | Plus de 3 mois | Modifiés il y a au moins 90 jours, critère par défaut |
-   | Plus d’un mois | Modifiés il y a au moins 30 jours |
-   | Tous les fichiers | Tous les fichiers qui correspondent aux motifs |
+| Critère dans CleaNox | Fichiers concernés |
+| --- | --- |
+| Plus de 6 mois | Modifiés il y a au moins 180 jours |
+| **Plus de 3 mois** · par défaut | Modifiés il y a au moins 90 jours |
+| Plus d’un mois | Modifiés il y a au moins 30 jours |
+| Tous les fichiers | Tous les fichiers qui correspondent aux motifs |
 
-Si vous changez de dossier ou de motifs, relancez l’analyse pour obtenir de nouveaux résultats.
-Les liens symboliques et les points de réanalyse Windows sont ignorés pendant le parcours.
-Vous pouvez annuler l’analyse en cours et utiliser les résultats déjà recueillis.
+Personnalisez les motifs dans **Options des fichiers**. Relancez l’analyse si vous changez de dossier ou de motifs. Le parcours ignore les liens symboliques et les points de réanalyse Windows. Le bouton **Annuler** permet d’arrêter une opération et de voir ce qui a déjà été fait. Le bilan signale les fichiers disparus, modifiés ou devenus non éligibles.
 
-## Mettre des fichiers à la corbeille
+> [!IMPORTANT]
+> CleaNox fige la liste confirmée et vérifie chaque fichier avant d’agir. L’espace est libéré après vidage de la corbeille. Si la mise à la corbeille échoue, par exemple sur un partage réseau, une confirmation distincte est nécessaire pour supprimer définitivement les fichiers concernés.
 
-Cliquez sur **Supprimer**. La confirmation indique le dossier analysé, le nombre de fichiers,
-leur taille totale et le critère retenu. CleaNox fige cette liste et vérifie à nouveau chaque
-fichier avant d’agir. Le bilan signale les fichiers disparus, modifiés ou devenus non éligibles.
+Le dossier, le critère, les motifs et le thème sont mémorisés dans le dossier utilisateur de configuration `CleaNox`, généralement `%APPDATA%\CleaNox` sous Windows.
 
-CleaNox utilise la corbeille par défaut. Quand elle refuse un fichier, comme sur certains partages
-réseau ou supports amovibles, une deuxième confirmation permet de supprimer définitivement les
-fichiers concernés. Vous pouvez annuler une suppression en cours et consulter le bilan des
-fichiers déjà traités.
+## Mises à jour
 
-L’espace indiqué comme récupérable est libéré après vidage de la corbeille.
+Sous Windows, ouvrez **À propos de** pour installer une version disponible. À partir de la version 2.0.0, CleaNox vérifie `CleaNox.exe.sha256` avant d’installer l’exécutable. Une empreinte absente ou incorrecte bloque l’installation. Si le dossier est protégé en écriture, déplacez l’exécutable vers un dossier accessible. Si le remplacement échoue, CleaNox tente de restaurer et de relancer la version précédente.
 
-## Mettre CleaNox à jour
+Depuis une version 1.2.x, la première mise à jour suit le mécanisme de cette ancienne version et retrouve l’exécutable grâce au nom `CleaNox.exe`.
 
-Sous Windows, ouvrez **À propos de** pour installer une version proposée par CleaNox. Les publications
-GitHub fournissent `CleaNox.exe` et `CleaNox.exe.sha256`. À partir de la version 2.0.0, l’application
-vérifie l’empreinte du téléchargement avant l’installation. Une empreinte absente ou incorrecte
-bloque l’installation. Si CleaNox ne peut pas écrire dans son dossier, placez l’exécutable dans un
-dossier où vous avez le droit d’écrire, puis relancez-le. Le programme d’installation conserve une
-copie de secours et tente de restaurer et de relancer l’ancienne version si le remplacement échoue.
+[Publications GitHub][releases] · [Changelog](CHANGELOG.md)
 
-Les versions 1.2.x retrouvent le nouvel exécutable grâce au nom `CleaNox.exe`. Le téléchargement
-initial depuis une 1.2.x suit le mécanisme de mise à jour de cette ancienne version.
-
-Le dossier, le critère, les motifs et le thème sont mémorisés dans le dossier utilisateur de
-configuration `CleaNox` (sous Windows, habituellement `%APPDATA%\CleaNox`).
+[releases]: https://github.com/Gegarf/CleaNox/releases
+[ci]: https://github.com/Gegarf/CleaNox/actions/workflows/ci.yml?query=branch%3Amain
+[badge-version]: https://img.shields.io/badge/version-2.0.0-70afd8?style=flat&labelColor=1b2d3b
+[badge-ci]: https://img.shields.io/github/actions/workflow/status/Gegarf/CleaNox/ci.yml?branch=main&style=flat&label=CI&labelColor=1b2d3b
+[badge-windows]: https://img.shields.io/badge/Windows-x64-70afd8?style=flat&labelColor=1b2d3b
+[badge-rust]: https://img.shields.io/badge/Rust-%C3%A9dition%202024-e4c386?style=flat&logo=rust&logoColor=white&labelColor=1b2d3b
