@@ -1,6 +1,8 @@
 mod ui;
 
-use crate::delete::{DeleteMode, DeleteOutcome, DeletePlan, Destination, days, is_eligible};
+use crate::delete::{
+    DeleteMode, DeleteOutcome, DeletePlan, Destination, UnavailableFile, days, is_eligible,
+};
 use crate::path_display::display_path;
 use crate::progress::Progress;
 use crate::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
@@ -63,15 +65,27 @@ struct DeleteConfirmation {
     warnings: Vec<&'static str>,
     total_size: u64,
     plan: DeletePlan,
+    permanent_reasons: Vec<&'static str>,
 }
 
-impl From<DeletePlan> for DeleteConfirmation {
-    fn from(plan: DeletePlan) -> Self {
+impl DeleteConfirmation {
+    fn new(plan: DeletePlan, permanent_reasons: Vec<&'static str>) -> Self {
         Self {
             warnings: plan.warnings(),
             total_size: plan.total_size(),
             plan,
+            permanent_reasons,
         }
+    }
+
+    fn permanent(mut plan: DeletePlan, unavailable: Vec<UnavailableFile>) -> Self {
+        let (files, reasons) = unavailable
+            .into_iter()
+            .map(|unavailable| (unavailable.file, unavailable.reason))
+            .unzip();
+        plan.files = files;
+        plan.destination = Destination::Permanent;
+        Self::new(plan, reasons)
     }
 }
 
@@ -362,16 +376,16 @@ impl AudioNdbApp {
             .cloned()
             .collect();
         if !files.is_empty() {
-            self.confirm_delete = Some(
+            self.confirm_delete = Some(DeleteConfirmation::new(
                 DeletePlan {
                     root,
                     files,
                     mode: self.mode,
                     patterns: self.file_patterns.clone(),
                     destination: Destination::Trash,
-                }
-                .into(),
-            );
+                },
+                Vec::new(),
+            ));
         }
     }
 
@@ -486,7 +500,7 @@ impl AudioNdbApp {
                 self.files
                     .retain(|file| !outcome.deleted.contains(&file.path));
                 self.refresh_stats(SystemTime::now());
-                if let Some(mut plan) = self.delete_plan.take() {
+                if let Some(plan) = self.delete_plan.take() {
                     let action = match plan.destination {
                         Destination::Trash => "mis à la corbeille",
                         Destination::Permanent => "supprimé(s) définitivement",
@@ -502,9 +516,8 @@ impl AudioNdbApp {
                         outcome.processed, outcome.total, outcome.deleted.len(), outcome.skipped,
                     ));
                     if !outcome.cancelled && !outcome.unavailable.is_empty() {
-                        plan.files = outcome.unavailable;
-                        plan.destination = Destination::Permanent;
-                        self.confirm_delete = Some(plan.into());
+                        self.confirm_delete =
+                            Some(DeleteConfirmation::permanent(plan, outcome.unavailable));
                     }
                 }
                 self.scan_errors.extend(outcome.errors);

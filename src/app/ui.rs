@@ -464,20 +464,22 @@ impl eframe::App for AudioNdbApp {
                     }
                     if permanent {
                         ui.label(RichText::new(
-                            "La mise à la corbeille a échoué pour ces fichiers. Leur suppression définitive est irréversible."
+                            "La corbeille est indisponible pour ces fichiers. Leur suppression définitive est irréversible."
                         ).strong().color(colors.error));
-                    }
-                    if permanent {
-                        egui::CollapsingHeader::new("Fichiers concernés").show(ui, |ui| {
-                            egui::ScrollArea::vertical().max_height(140.0).show_rows(
-                                ui, 18.0, plan.files.len(), |ui, rows| {
-                                    for index in rows {
-                                        let path = display_path(&plan.files[index].path).into_owned();
-                                        ui.add(egui::Label::new(&path).truncate()).on_hover_text(path);
-                                    }
-                                },
-                            );
-                        });
+                        ui.label(RichText::new("Fichiers concernés").strong());
+                        egui::ScrollArea::vertical().max_height(140.0).show_rows(
+                            ui, 18.0, plan.files.len(), |ui, rows| {
+                                for index in rows {
+                                    let file = &plan.files[index];
+                                    let reason = confirmation.permanent_reasons[index];
+                                    let path = display_path(&file.path);
+                                    let name = file.path.file_name()
+                                        .map_or_else(|| path.clone(), |name| name.to_string_lossy());
+                                    ui.add(egui::Label::new(format!("{reason} · {name}")).truncate())
+                                        .on_hover_text(format!("{path}\n{reason}"));
+                                }
+                            },
+                        );
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {

@@ -84,9 +84,39 @@ pub(crate) struct DeleteOutcome {
     pub(crate) cancelled: bool,
     pub(crate) processed: usize,
     pub(crate) total: usize,
-    pub(crate) unavailable: Vec<FileMatch>,
+    pub(crate) unavailable: Vec<UnavailableFile>,
     pub(crate) skipped: usize,
     pub(crate) errors: Vec<String>,
+}
+
+pub(crate) struct UnavailableFile {
+    pub(crate) file: FileMatch,
+    pub(crate) reason: &'static str,
+}
+
+enum TrashFailure {
+    #[cfg_attr(not(any(windows, test)), expect(dead_code))]
+    Unavailable(&'static str),
+    Failed(String),
+}
+
+impl DeleteOutcome {
+    fn record_trash_failure(&mut self, file: FileMatch, failure: TrashFailure) {
+        let path = display_path(&file.path);
+        match failure {
+            TrashFailure::Unavailable(reason) => {
+                self.errors.push(format!(
+                    "{path} : mise à la corbeille impossible ({reason})"
+                ));
+                self.unavailable.push(UnavailableFile { file, reason });
+            }
+            TrashFailure::Failed(reason) => {
+                self.errors.push(format!(
+                    "{path} : mise à la corbeille impossible ({reason})"
+                ));
+            }
+        }
+    }
 }
 
 enum DeleteResult {
@@ -124,12 +154,7 @@ impl DeletePlan {
                         .push(format!("{} : {reason}", display_path(&file.path)));
                 }
                 Ok(DeleteResult::TrashFailed(error)) => {
-                    outcome.errors.push(format!(
-                        "{} : mise à la corbeille impossible ({})",
-                        display_path(&file.path),
-                        trash_error_message(&error),
-                    ));
-                    outcome.unavailable.push(file);
+                    outcome.record_trash_failure(file, classify_trash_error(&error));
                 }
                 Err(error) => outcome
                     .errors
@@ -191,20 +216,55 @@ impl DeletePlan {
     }
 }
 
-fn trash_error_message(error: &trash::Error) -> String {
+fn classify_trash_error(error: &trash::Error) -> TrashFailure {
     #[cfg(windows)]
     match error {
-        // La description fournie par la crate peut contenir un second chemin brut.
-        trash::Error::Os { code, .. } => return format!("erreur Windows 0x{:08X}", *code as u32),
+        // trash 5.4.2 expose directement le HRESULT du shell dans Error::Os.
+        trash::Error::Os { code, .. } => return classify_windows_trash_error(*code as u32),
         trash::Error::CanonicalizePath { original } => {
-            return format!("impossible de résoudre {}", display_path(original));
+            return TrashFailure::Failed(format!(
+                "impossible de résoudre {}",
+                display_path(original)
+            ));
         }
         trash::Error::CouldNotAccess { target } => {
-            return format!("impossible d’accéder à {}", display_path(Path::new(target)));
+            return TrashFailure::Failed(format!(
+                "impossible d’accéder à {}",
+                display_path(Path::new(target)),
+            ));
         }
         _ => {}
     }
-    error.to_string()
+    TrashFailure::Failed(error.to_string())
+}
+
+#[cfg(any(windows, test))]
+fn classify_windows_trash_error(code: u32) -> TrashFailure {
+    const RECYCLE_FORCE_NUKE: u32 = 0x8027_0036;
+    const RECYCLE_SIZE_TOO_BIG: u32 = 0x8027_0037;
+    const RECYCLE_BIN_NOT_FOUND: u32 = 0x8027_003A;
+    let message = match code {
+        RECYCLE_FORCE_NUKE => {
+            return TrashFailure::Unavailable("Corbeille indisponible sur ce support");
+        }
+        RECYCLE_SIZE_TOO_BIG => {
+            return TrashFailure::Unavailable("Fichier trop volumineux pour la corbeille");
+        }
+        RECYCLE_BIN_NOT_FOUND => {
+            return TrashFailure::Unavailable("Corbeille introuvable ou indisponible");
+        }
+        0x8007_0020 | 0x8007_0021 | 0x8027_0027 | 0x8027_0028 => {
+            "fichier utilisé par un autre processus"
+        }
+        0x8007_0005 | 0x8027_0021 | 0x8027_0022 | 0x8027_003F => "accès refusé",
+        0x8007_04C7 | 0x8027_0000 | 0x8027_0001 => "opération annulée",
+        0x8007_04EC | 0x8027_0048 | 0x8027_004A | 0x8027_004C | 0x8027_004E | 0x8027_004F => {
+            "opération bloquée par une stratégie Windows"
+        }
+        0x8027_0038 => "chemin trop long pour la corbeille",
+        _ => return TrashFailure::Failed(format!("erreur Windows 0x{code:08X}")),
+    };
+    TrashFailure::Failed(format!("{message} (0x{code:08X})"))
 }
 
 /// Détermine si la date de modification correspond au critère de suppression.
@@ -286,6 +346,58 @@ fn delete_if_still_eligible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_recycle_bin_errors_allow_permanent_deletion() {
+        for code in [0x8027_0036, 0x8027_0037, 0x8027_003A] {
+            assert!(matches!(
+                classify_windows_trash_error(code),
+                TrashFailure::Unavailable(_)
+            ));
+        }
+        for code in [
+            0x8007_0020, // partage verrouillé par un processus
+            0x8027_0027, // verrouillage signalé par le shell
+            0x8007_0005, // accès refusé
+            0x8027_0048, // stratégie Windows
+            0x8007_04C7, // annulation
+            0x8027_0035, // échec inconnu de la corbeille
+            0x8027_0038, // chemin trop long
+            0x8000_4002, // interface COM indisponible, motif ambigu
+        ] {
+            assert!(matches!(
+                classify_windows_trash_error(code),
+                TrashFailure::Failed(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn fallback_keeps_only_the_failed_file_with_its_recycle_bin_reason() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut outcome = DeleteOutcome::default();
+        for (name, code) in [("ouvert.wmv", 0x8007_0020), ("volumineux.wmv", 0x8027_0037)] {
+            let path = temp.path().join(name);
+            fs::write(&path, "test")?;
+            let metadata = fs::symlink_metadata(&path)?;
+            let file = FileMatch {
+                path,
+                size: metadata.len(),
+                modified: metadata.modified()?,
+                identity: FileIdentity::from_metadata(&metadata),
+            };
+            outcome.record_trash_failure(file, classify_windows_trash_error(code));
+        }
+        assert_eq!(outcome.unavailable.len(), 1);
+        assert!(outcome.unavailable[0].file.path.ends_with("volumineux.wmv"));
+        assert_eq!(
+            outcome.unavailable[0].reason,
+            "Fichier trop volumineux pour la corbeille"
+        );
+        assert_eq!(outcome.errors.len(), 2);
+        assert!(outcome.errors[0].contains("fichier utilisé"));
+        Ok(())
+    }
 
     #[test]
     fn eligibility_includes_the_cutoff() {

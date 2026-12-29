@@ -43,7 +43,7 @@ Sous Windows x64, téléchargez **`CleaNox.exe`** depuis les [publications GitHu
 Personnalisez les motifs dans **Options des fichiers**. Relancez l’analyse si vous changez de dossier ou de motifs. Le parcours ignore les liens symboliques et les jonctions. Les fichiers dédupliqués et les fichiers OneDrive en ligne uniquement restent détectables. L’analyse se limite aux métadonnées des fichiers. Le bouton **Annuler** permet d’arrêter une opération et de voir ce qui a déjà été fait. Le bilan signale les fichiers disparus, modifiés ou devenus non éligibles.
 
 > [!IMPORTANT]
-> CleaNox fige la liste confirmée et vérifie chaque fichier avant d’agir. L’espace est libéré après vidage de la corbeille. Si la mise à la corbeille échoue, par exemple sur un partage réseau, une confirmation distincte est nécessaire pour supprimer définitivement les fichiers concernés.
+> CleaNox fige la liste confirmée et vérifie chaque fichier avant d’agir. L’espace est libéré après vidage de la corbeille. Sous Windows, une confirmation distincte est proposée si le système signale une corbeille indisponible ou un fichier trop volumineux. Elle indique la cause pour chaque fichier.
 
 Le dossier, le critère, les motifs et le thème sont mémorisés dans le dossier utilisateur de configuration `CleaNox`, généralement `%APPDATA%\CleaNox` sous Windows.
 
