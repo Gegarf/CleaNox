@@ -193,13 +193,13 @@ impl DeletePlan {
             warnings.push("Le dossier analysé est un dossier système ou se trouve dans celui-ci.");
         }
 
-        if ["USERPROFILE", "HOME"]
+        if let Some(warning) = ["USERPROFILE", "HOME"]
             .into_iter()
             .filter_map(std::env::var_os)
             .filter_map(|path| fs::canonicalize(PathBuf::from(path)).ok())
-            .any(|home| home == self.root)
+            .find_map(|home| user_home_warning(&self.root, &home))
         {
-            warnings.push("L’analyse couvre tout le dossier utilisateur.");
+            warnings.push(warning);
         }
 
         if self.patterns.iter().any(|pattern| {
@@ -213,6 +213,16 @@ impl DeletePlan {
             warnings.push("Un motif très large peut sélectionner des fichiers sans rapport.");
         }
         warnings
+    }
+}
+
+fn user_home_warning(root: &Path, home: &Path) -> Option<&'static str> {
+    if home == root {
+        Some("L’analyse couvre tout le dossier utilisateur.")
+    } else if home.starts_with(root) {
+        Some("Le dossier analysé contient tout le dossier utilisateur.")
+    } else {
+        None
     }
 }
 
@@ -396,6 +406,30 @@ mod tests {
         );
         assert_eq!(outcome.errors.len(), 2);
         assert!(outcome.errors[0].contains("fichier utilisé"));
+        Ok(())
+    }
+
+    #[test]
+    fn warns_about_the_whole_user_folder_and_its_ancestors() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let users = root.join("Users");
+        let home = users.join("Demo");
+        let videos = home.join("Videos");
+        let sibling = root.join("Users-Archives");
+        fs::create_dir_all(&videos)?;
+        fs::create_dir(&sibling)?;
+
+        assert_eq!(
+            user_home_warning(&home, &home),
+            Some("L’analyse couvre tout le dossier utilisateur."),
+        );
+        assert_eq!(
+            user_home_warning(&users, &home),
+            Some("Le dossier analysé contient tout le dossier utilisateur."),
+        );
+        assert_eq!(user_home_warning(&videos, &home), None);
+        assert_eq!(user_home_warning(&sibling, &home), None);
         Ok(())
     }
 

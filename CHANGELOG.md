@@ -11,6 +11,7 @@
 - Mise à la corbeille par défaut, confirmation distincte en cas de suppression définitive et
   avertissements pour les dossiers sensibles ou les motifs très larges. La suppression définitive
   est proposée uniquement pour les refus explicites de la corbeille Windows, avec le motif par fichier.
+  L’avertissement couvre aussi les dossiers qui contiennent le dossier utilisateur.
 - Progression et annulation de l’analyse et de la suppression, avec un bilan des opérations
   effectuées et des fichiers ignorés ou en échec.
 - Liste virtualisée, tailles jusqu’aux To, dates en heure locale et affichage de l’espace
