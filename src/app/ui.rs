@@ -102,193 +102,30 @@ impl eframe::App for AudioNdbApp {
             }
         }
 
+        let window_margin = egui::Margin {
+            bottom: 8,
+            ..egui::Margin::same(16)
+        };
+        let window_content_height = (ctx.screen_rect().height() - 88.0).max(0.0);
+
         if self.options_open {
             let mut is_open = self.options_open;
             egui::Window::new(RichText::new("Options").color(colors.muted))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
-                .vscroll(true)
                 .default_width(380.0)
-                .default_height(300.0)
                 .open(&mut is_open)
-                .frame(popup_frame(ctx, &colors, self.dark_mode).fill(colors.background))
+                .frame(
+                    popup_frame(ctx, &colors, self.dark_mode)
+                        .fill(colors.background)
+                        .inner_margin(window_margin),
+                )
                 .show(ctx, |ui| {
                     ui.set_min_width(348.0);
-                    ui.label(
-                        RichText::new("TYPES DE FICHIERS")
-                            .size(12.0)
-                            .strong()
-                            .color(colors.accent_label),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Ajoutez des noms ou motifs de fichiers à détecter.")
-                            .color(colors.muted),
-                    );
-                    ui.add_space(12.0);
-                    let control_height = ui.spacing().interact_size.y;
-                    let pattern_width = 120.0;
-                    let action_width = 96.0;
-                    let add_input_width =
-                        pattern_width + action_width + ui.spacing().item_spacing.x;
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [add_input_width, control_height],
-                            egui::TextEdit::singleline(&mut self.new_pattern)
-                                .hint_text(
-                                    RichText::new("Ex. : pneumotachographe.ndf")
-                                        .color(colors.muted),
-                                )
-                                .vertical_align(egui::Align::Center),
-                        );
-                        if ui
-                            .add_sized(
-                                [action_width, control_height],
-                                action_button(
-                                    "Ajouter",
-                                    colors.accent,
-                                    colors.accent_text,
-                                    action_width,
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.add_file_pattern();
-                        }
-                    });
-
-                    ui.add_space(12.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Motifs enregistrés")
-                                .strong()
-                                .color(colors.text),
-                        );
-                    });
-                    ui.add_space(6.0);
-
-                    if self.file_patterns.is_empty() {
-                        ui.label(RichText::new("Aucun motif configuré.").color(colors.muted));
-                    } else {
-                        let mut action = None;
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .max_height(120.0)
-                            .show(ui, |ui| {
-                                for (index, pattern) in self.file_patterns.iter().enumerate() {
-                                    let is_editing = self.editing_pattern == Some(index);
-                                    ui.horizontal(|ui| {
-                                        if is_editing {
-                                            ui.add_sized(
-                                                [pattern_width, control_height],
-                                                egui::TextEdit::singleline(&mut self.pattern_draft)
-                                                    .vertical_align(egui::Align::Center),
-                                            );
-                                            if ui
-                                                .add_sized(
-                                                    [action_width, control_height],
-                                                    action_button(
-                                                        "Enregistrer",
-                                                        colors.accent,
-                                                        colors.accent_text,
-                                                        action_width,
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(PatternAction::Save);
-                                            }
-                                            if ui
-                                                .add_sized(
-                                                    [action_width, control_height],
-                                                    action_button(
-                                                        "Annuler",
-                                                        colors.control,
-                                                        colors.button_text,
-                                                        action_width,
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(PatternAction::Cancel);
-                                            }
-                                        } else {
-                                            egui::Frame::new()
-                                                .fill(colors.control.gamma_multiply(0.28))
-                                                .corner_radius(egui::CornerRadius::same(6))
-                                                .inner_margin(egui::Margin::symmetric(10, 7))
-                                                .show(ui, |ui| {
-                                                    ui.set_width(pattern_width - 20.0);
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(pattern)
-                                                                .monospace()
-                                                                .color(colors.text),
-                                                        )
-                                                        .truncate(),
-                                                    );
-                                                });
-                                            if ui
-                                                .add_sized(
-                                                    [action_width, control_height],
-                                                    action_button(
-                                                        "Modifier",
-                                                        colors.control,
-                                                        colors.button_text,
-                                                        action_width,
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(PatternAction::Edit(index));
-                                            }
-                                            if ui
-                                                .add_sized(
-                                                    [action_width, control_height],
-                                                    action_button(
-                                                        "Retirer",
-                                                        colors.control,
-                                                        colors.button_text,
-                                                        action_width,
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(PatternAction::Remove(index));
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-                        match action {
-                            Some(PatternAction::Save) => self.save_file_pattern_edit(),
-                            Some(PatternAction::Cancel) => {
-                                self.editing_pattern = None;
-                                self.pattern_draft.clear();
-                                self.options_message = None;
-                            }
-                            Some(PatternAction::Remove(index)) => {
-                                self.remove_file_pattern(index);
-                            }
-                            Some(PatternAction::Edit(index)) => {
-                                self.editing_pattern = Some(index);
-                                self.pattern_draft = self.file_patterns[index].clone();
-                                self.options_message = None;
-                            }
-                            None => {}
-                        }
-                    }
-                    if let Some((message, is_error)) = &self.options_message {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(message).color(if *is_error {
-                            colors.error
-                        } else {
-                            colors.muted
-                        }));
-                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(window_content_height)
+                        .show(ui, |ui| self.show_file_options(ui, &colors));
                 });
             self.options_open = is_open;
         }
@@ -306,16 +143,13 @@ impl eframe::App for AudioNdbApp {
                         .fill(colors.background)
                         .stroke(egui::Stroke::new(1.0_f32, colors.control))
                         .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin {
-                            bottom: 8,
-                            ..egui::Margin::same(16)
-                        }),
+                        .inner_margin(window_margin),
                 )
                 .show(ctx, |ui| {
                     let mut install_update = false;
                     ui.set_min_width(380.0);
                     egui::ScrollArea::vertical()
-                        .max_height(ctx.screen_rect().height() - 80.0)
+                        .max_height(window_content_height)
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
                                 let (icon_rect, _) = ui.allocate_exact_size(
@@ -563,6 +397,174 @@ fn paint_theme_icon(
 const FILE_ROW_HEIGHT: f32 = 40.0;
 
 impl AudioNdbApp {
+    fn show_file_options(&mut self, ui: &mut egui::Ui, colors: &ThemeColors) {
+        ui.label(
+            RichText::new("TYPES DE FICHIERS")
+                .size(12.0)
+                .strong()
+                .color(colors.accent_label),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Ajoutez des noms ou motifs de fichiers à détecter.").color(colors.muted),
+        );
+        ui.add_space(12.0);
+        let control_height = ui.spacing().interact_size.y;
+        let action_width = 96.0;
+        let action_space = action_width + ui.spacing().item_spacing.x;
+        let add_input_width = ui.available_width() - action_space;
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [add_input_width, control_height],
+                egui::TextEdit::singleline(&mut self.new_pattern)
+                    .hint_text(RichText::new("Ex. : pneumotachographe.ndf").color(colors.muted))
+                    .vertical_align(egui::Align::Center),
+            );
+            if ui
+                .add_sized(
+                    [action_width, control_height],
+                    action_button("Ajouter", colors.accent, colors.accent_text, action_width),
+                )
+                .clicked()
+            {
+                self.add_file_pattern();
+            }
+        });
+
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Motifs enregistrés")
+                    .strong()
+                    .color(colors.text),
+            );
+        });
+        ui.add_space(6.0);
+
+        if self.file_patterns.is_empty() {
+            ui.label(RichText::new("Aucun motif configuré.").color(colors.muted));
+        } else {
+            let mut action = None;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    let pattern_width = ui.available_width() - 2.0 * action_space;
+                    for (index, pattern) in self.file_patterns.iter().enumerate() {
+                        let is_editing = self.editing_pattern == Some(index);
+                        ui.horizontal(|ui| {
+                            if is_editing {
+                                ui.add_sized(
+                                    [pattern_width, control_height],
+                                    egui::TextEdit::singleline(&mut self.pattern_draft)
+                                        .vertical_align(egui::Align::Center),
+                                );
+                                if ui
+                                    .add_sized(
+                                        [action_width, control_height],
+                                        action_button(
+                                            "Enregistrer",
+                                            colors.accent,
+                                            colors.accent_text,
+                                            action_width,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(PatternAction::Save);
+                                }
+                                if ui
+                                    .add_sized(
+                                        [action_width, control_height],
+                                        action_button(
+                                            "Annuler",
+                                            colors.control,
+                                            colors.button_text,
+                                            action_width,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(PatternAction::Cancel);
+                                }
+                            } else {
+                                egui::Frame::new()
+                                    .fill(colors.control.gamma_multiply(0.28))
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.set_width(pattern_width - 20.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(pattern)
+                                                    .monospace()
+                                                    .color(colors.text),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                if ui
+                                    .add_sized(
+                                        [action_width, control_height],
+                                        action_button(
+                                            "Modifier",
+                                            colors.control,
+                                            colors.button_text,
+                                            action_width,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(PatternAction::Edit(index));
+                                }
+                                if ui
+                                    .add_sized(
+                                        [action_width, control_height],
+                                        action_button(
+                                            "Retirer",
+                                            colors.control,
+                                            colors.button_text,
+                                            action_width,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(PatternAction::Remove(index));
+                                }
+                            }
+                        });
+                    }
+                });
+            match action {
+                Some(PatternAction::Save) => self.save_file_pattern_edit(),
+                Some(PatternAction::Cancel) => {
+                    self.editing_pattern = None;
+                    self.pattern_draft.clear();
+                    self.options_message = None;
+                }
+                Some(PatternAction::Remove(index)) => {
+                    self.remove_file_pattern(index);
+                }
+                Some(PatternAction::Edit(index)) => {
+                    self.editing_pattern = Some(index);
+                    self.pattern_draft = self.file_patterns[index].clone();
+                    self.options_message = None;
+                }
+                None => {}
+            }
+        }
+        if let Some((message, is_error)) = &self.options_message {
+            ui.add_space(4.0);
+            ui.label(RichText::new(message).color(if *is_error {
+                colors.error
+            } else {
+                colors.muted
+            }));
+        }
+    }
+
     fn show_page(
         &mut self,
         ui: &mut egui::Ui,
@@ -1053,17 +1055,12 @@ fn file_table_row(
     let folder = root
         .and_then(|root| parent.strip_prefix(root).ok())
         .unwrap_or(parent);
-    let folder = if folder.as_os_str().is_empty() {
-        "Dossier analysé".into()
-    } else {
-        display_path(folder)
-    };
+    let has_subfolder = !folder.as_os_str().is_empty();
     let mut name_rect = columns.name;
-    name_rect.min.y += 3.0;
-    name_rect.max.y = row.center().y + 1.0;
-    let mut folder_rect = columns.name;
-    folder_rect.min.y = name_rect.max.y;
-    folder_rect.max.y -= 3.0;
+    if has_subfolder {
+        name_rect.min.y += 3.0;
+        name_rect.max.y = row.center().y + 1.0;
+    }
     table_label(
         ui,
         name_rect,
@@ -1073,12 +1070,19 @@ fn file_table_row(
             .color(colors.text),
         egui::Align::Min,
     );
-    table_label(
-        ui,
-        folder_rect,
-        RichText::new(folder).size(12.0).color(colors.muted),
-        egui::Align::Min,
-    );
+    if has_subfolder {
+        let mut folder_rect = columns.name;
+        folder_rect.min.y = name_rect.max.y;
+        folder_rect.max.y -= 3.0;
+        table_label(
+            ui,
+            folder_rect,
+            RichText::new(display_path(folder))
+                .size(12.0)
+                .color(colors.muted),
+            egui::Align::Min,
+        );
+    }
     table_label(
         ui,
         columns.modified,
