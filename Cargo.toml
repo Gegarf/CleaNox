@@ -16,6 +16,9 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 wgpu = { version = "24", default-features = false, features = ["dx12"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [build-dependencies]
 winres = "0.1"
 
