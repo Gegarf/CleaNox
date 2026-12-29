@@ -4,7 +4,7 @@
 
 **Retrouvez les fichiers audio et vidéo qui encombrent vos dossiers.**
 
-[![Version 2.0.0][badge-version]](CHANGELOG.md)
+[![Version 2.0.1][badge-version]](CHANGELOG.md)
 [![État de l’intégration continue sur main][badge-ci]][ci]
 [![Versions Windows sur GitHub][badge-windows]][releases]
 ![Rust, édition 2024][badge-rust]
@@ -57,7 +57,7 @@ Depuis une version 1.2.x, la première mise à jour suit le mécanisme de cette 
 
 [releases]: https://github.com/Gegarf/CleaNox/releases
 [ci]: https://github.com/Gegarf/CleaNox/actions/workflows/ci.yml?query=branch%3Amain
-[badge-version]: https://img.shields.io/badge/version-2.0.0-70afd8?style=flat&labelColor=1b2d3b
+[badge-version]: https://img.shields.io/badge/version-2.0.1-70afd8?style=flat&labelColor=1b2d3b
 [badge-ci]: https://img.shields.io/github/actions/workflow/status/Gegarf/CleaNox/ci.yml?branch=main&style=flat&label=CI&labelColor=1b2d3b
 [badge-windows]: https://img.shields.io/badge/Windows-x64-70afd8?style=flat&labelColor=1b2d3b
 [badge-rust]: https://img.shields.io/badge/Rust-%C3%A9dition%202024-e4c386?style=flat&logo=rust&logoColor=white&labelColor=1b2d3b

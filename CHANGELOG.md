@@ -1,6 +1,6 @@
 # Journal des modifications
 
-## À venir
+## 2.0.1
 
 - Résultats virtualisés à hauteur fixe, avec noms de fichiers, sous-dossiers relatifs,
   chemins complets en infobulle et colonnes de date et de taille alignées.
