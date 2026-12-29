@@ -1,5 +1,5 @@
 use crate::progress::Progress;
-use crate::scan::{FileIdentity, FileMatch, is_link_or_reparse_point, path_matches_patterns};
+use crate::scan::{FileIdentity, FileMatch, directory_has_link, path_matches_patterns};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -211,6 +211,21 @@ fn delete_if_still_eligible(
     let Some(parent) = path.parent().filter(|parent| parent.starts_with(root)) else {
         return Ok(DeleteResult::Skipped("hors du dossier analysé"));
     };
+    let checked_parent = directory_has_link(parent).and_then(|has_link| {
+        if has_link {
+            return Ok(false);
+        }
+        parent.canonicalize().map(|canonical| canonical == parent)
+    });
+    match checked_parent {
+        Ok(true) => {}
+        Ok(false) => return Ok(DeleteResult::Skipped("un dossier du chemin a été redirigé")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(DeleteResult::Skipped("fichier disparu"));
+        }
+        Err(error) => return Err(error),
+    }
+
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -218,9 +233,8 @@ fn delete_if_still_eligible(
         }
         Err(error) => return Err(error),
     };
-    if parent.canonicalize()? != parent
+    if metadata.file_type().is_symlink()
         || !metadata.is_file()
-        || is_link_or_reparse_point(&metadata)
         || !path_matches_patterns(path, patterns)
     {
         return Ok(DeleteResult::Skipped("chemin ou type de fichier modifié"));
@@ -299,6 +313,45 @@ mod tests {
         assert_eq!(completed.deleted, HashSet::from([path]));
         assert_eq!(completed.processed, 1);
         assert!(other.is_file());
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn deletion_rejects_a_parent_replaced_with_a_link_or_junction() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let original = root.join("original");
+        let moved = root.join("deplace");
+        fs::create_dir(&original)?;
+        let path = original.join("clip.wmv");
+        fs::write(&path, "test")?;
+        let metadata = fs::symlink_metadata(&path)?;
+        let file = FileMatch {
+            path,
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            identity: FileIdentity::from_metadata(&metadata),
+        };
+
+        // L’identité et les métadonnées du fichier restent identiques après le déplacement.
+        fs::rename(&original, &moved)?;
+        crate::scan::make_test_directory_link(
+            &temp.path().join("deplace"),
+            &temp.path().join("original"),
+        )?;
+        let result = delete_if_still_eligible(
+            &file,
+            &root,
+            DeleteMode::All,
+            &["*.wmv".into()],
+            Destination::Permanent,
+        )?;
+        assert!(matches!(
+            result,
+            DeleteResult::Skipped("un dossier du chemin a été redirigé")
+        ));
+        assert!(moved.join("clip.wmv").is_file());
         Ok(())
     }
 

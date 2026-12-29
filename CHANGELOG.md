@@ -2,6 +2,9 @@
 
 ## 2.0.0
 
+- Détection des fichiers dédupliqués et OneDrive à partir de leurs métadonnées. Les liens
+  symboliques et les jonctions sont écartés à l’analyse et avant la suppression.
+
 - Suppression liée au dossier et aux motifs analysés. La liste confirmée est figée et chaque
   fichier est revalidé avant la suppression.
 - Mise à la corbeille par défaut, confirmation distincte en cas de suppression définitive et

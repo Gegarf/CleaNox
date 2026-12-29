@@ -2,7 +2,7 @@ mod ui;
 
 use crate::delete::{DeleteMode, DeleteOutcome, DeletePlan, Destination, days, is_eligible};
 use crate::progress::Progress;
-use crate::scan::{FileMatch, ScanOutcome, scan_directory};
+use crate::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
 use crate::settings::{
     default_file_patterns, default_folder, load_dark_mode, load_file_patterns,
     load_last_delete_mode, load_last_scanned_folder, save_file_patterns, save_last_scanned_folder,
@@ -309,7 +309,7 @@ impl AudioNdbApp {
     /// Vérifie le dossier choisi puis lance son analyse en arrière-plan.
     fn start_scan(&mut self) {
         let root = PathBuf::from(self.folder.trim());
-        let scan_root = match root.canonicalize() {
+        let scan_root = match canonical_scan_root(&root) {
             Ok(path) if path.is_dir() => path,
             Ok(_) => {
                 self.settings_error = Some(format!(

@@ -1,5 +1,6 @@
 use crate::progress::Progress;
 use std::fs::{self, Metadata};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -38,15 +39,27 @@ impl FileIdentity {
     }
 }
 
-pub(crate) fn is_link_or_reparse_point(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+/// Vérifie les composants du chemin du haut vers le bas avant toute canonicalisation.
+pub(crate) fn directory_has_link(directory: &Path) -> io::Result<bool> {
+    let ancestors: Vec<_> = directory.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        // Certaines racines UNC ne se prêtent pas à une interrogation de métadonnées.
+        if ancestor.parent().is_some() && fs::symlink_metadata(ancestor)?.file_type().is_symlink() {
+            return Ok(true);
+        }
     }
-    #[cfg(not(windows))]
-    metadata.file_type().is_symlink()
+    Ok(false)
+}
+
+pub(crate) fn canonical_scan_root(directory: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(directory)?;
+    if directory_has_link(&absolute)? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "le chemin contient un lien symbolique ou une jonction",
+        ));
+    }
+    absolute.canonicalize()
 }
 
 #[derive(Default)]
@@ -67,7 +80,16 @@ pub(crate) fn scan_directory(
     if progress.is_cancelled() {
         return;
     }
-    let entries = match fs::read_dir(directory) {
+    // Une entrée a pu être remplacée après l’énumération de son parent.
+    let entries = match directory_has_link(directory).and_then(|has_link| {
+        if has_link {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "le chemin contient un lien symbolique ou une jonction",
+            ));
+        }
+        fs::read_dir(directory)
+    }) {
         Ok(entries) => entries,
         Err(error) => {
             outcome
@@ -93,7 +115,9 @@ pub(crate) fn scan_directory(
             }
         };
         let path = entry.path();
-        let metadata = match fs::symlink_metadata(&path) {
+        // Sous Windows, ces métadonnées viennent de l’énumération du dossier.
+        // On n’ouvre pas le fichier et on ne lit pas son contenu, même pour OneDrive.
+        let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
             Err(error) => {
                 outcome
@@ -103,7 +127,7 @@ pub(crate) fn scan_directory(
             }
         };
 
-        if is_link_or_reparse_point(&metadata) {
+        if metadata.file_type().is_symlink() {
             continue;
         }
         if metadata.is_dir() {
@@ -170,9 +194,67 @@ fn wildcard_matches(pattern: &str, value: &str) -> bool {
     pattern_index == pattern.len()
 }
 
+#[cfg(all(test, any(unix, windows)))]
+pub(crate) fn make_test_directory_link(target: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "New-Item -ItemType Junction -Path $env:CLEANOX_TEST_LINK -Target $env:CLEANOX_TEST_TARGET -ErrorAction Stop | Out-Null",
+            ])
+            .env("CLEANOX_TEST_LINK", link)
+            .env("CLEANOX_TEST_TARGET", target)
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(String::from_utf8_lossy(&output.stderr)))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn scan_does_not_follow_directory_links_or_junctions() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let source = root.join("source");
+        let target = root.join("cible");
+        fs::create_dir(&source)?;
+        fs::create_dir_all(target.join("sous-dossier"))?;
+        fs::write(source.join("visible.wmv"), "témoin")?;
+        fs::write(target.join("cache.wmv"), "fichier hors du dossier")?;
+
+        // PowerShell reçoit des chemins ordinaires pour la création de la jonction.
+        let link = source.join("lien");
+        make_test_directory_link(&temp.path().join("cible"), &temp.path().join("source/lien"))?;
+        assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
+
+        let mut outcome = ScanOutcome::default();
+        scan_directory(
+            &source,
+            &["*.wmv".into()],
+            &mut outcome,
+            &Progress::default(),
+        );
+        assert!(outcome.errors.is_empty());
+        assert_eq!(outcome.files.len(), 1);
+        assert_eq!(outcome.files[0].path, source.join("visible.wmv"));
+        assert!(canonical_scan_root(&link).is_err());
+        assert!(canonical_scan_root(&link.join("sous-dossier")).is_err());
+        Ok(())
+    }
 
     #[test]
     fn matches_names_with_stars_and_without_case() {
