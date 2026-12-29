@@ -3,7 +3,10 @@
 ## 2.0.0
 
 - Détection des fichiers dédupliqués et OneDrive à partir de leurs métadonnées. Les liens
-  symboliques et les jonctions sont écartés à l’analyse et avant la suppression.
+  symboliques et les jonctions à l’intérieur de l’arborescence sont ignorés pendant le parcours.
+- Le dossier choisi est résolu même si son chemin passe par un lien ou une jonction. La
+  confirmation affiche le dossier réel, auquel s’appliquent les avertissements. La revalidation
+  avant suppression vérifie les composants du chemin résolu.
 - Affichage des chemins Windows sans préfixe technique, y compris pour les partages réseau.
 
 - Suppression liée au dossier et aux motifs analysés. La liste confirmée est figée et chaque

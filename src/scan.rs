@@ -53,14 +53,7 @@ pub(crate) fn directory_has_link(directory: &Path) -> io::Result<bool> {
 }
 
 pub(crate) fn canonical_scan_root(directory: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(directory)?;
-    if directory_has_link(&absolute)? {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "le chemin contient un lien symbolique ou une jonction",
-        ));
-    }
-    absolute.canonicalize()
+    directory.canonicalize()
 }
 
 #[derive(Default)]
@@ -81,16 +74,18 @@ pub(crate) fn scan_directory(
     if progress.is_cancelled() {
         return;
     }
-    // Une entrée a pu être remplacée après l’énumération de son parent.
-    let entries = match directory_has_link(directory).and_then(|has_link| {
-        if has_link {
+    let entries = match (|| {
+        // L’entrée a pu devenir un lien depuis son énumération. Une racine UNC
+        // peut être énumérée même si ses métadonnées ne sont pas accessibles.
+        if directory.parent().is_some() && fs::symlink_metadata(directory)?.file_type().is_symlink()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "le chemin contient un lien symbolique ou une jonction",
+                "le dossier est un lien symbolique ou une jonction",
             ));
         }
         fs::read_dir(directory)
-    }) {
+    })() {
         Ok(entries) => entries,
         Err(error) => {
             outcome
@@ -234,7 +229,7 @@ mod tests {
         let source = root.join("source");
         let target = root.join("cible");
         fs::create_dir(&source)?;
-        fs::create_dir_all(target.join("sous-dossier"))?;
+        fs::create_dir(&target)?;
         fs::write(source.join("visible.wmv"), "témoin")?;
         fs::write(target.join("cache.wmv"), "fichier hors du dossier")?;
 
@@ -253,8 +248,29 @@ mod tests {
         assert!(outcome.errors.is_empty());
         assert_eq!(outcome.files.len(), 1);
         assert_eq!(outcome.files[0].path, source.join("visible.wmv"));
-        assert!(canonical_scan_root(&link).is_err());
-        assert!(canonical_scan_root(&link.join("sous-dossier")).is_err());
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn resolves_a_selected_directory_link_or_junction() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("cible");
+        let nested = target.join("sous-dossier");
+        fs::create_dir_all(&nested)?;
+        fs::write(nested.join("visible.wmv"), "témoin")?;
+        let link = temp.path().join("lien");
+        make_test_directory_link(&target, &link)?;
+
+        assert_eq!(canonical_scan_root(&link)?, target.canonicalize()?);
+        let root = canonical_scan_root(&link.join("sous-dossier"))?;
+        assert_eq!(root, nested.canonicalize()?);
+
+        let mut outcome = ScanOutcome::default();
+        scan_directory(&root, &["*.wmv".into()], &mut outcome, &Progress::default());
+        assert!(outcome.errors.is_empty());
+        assert_eq!(outcome.files.len(), 1);
+        assert_eq!(outcome.files[0].path, root.join("visible.wmv"));
         Ok(())
     }
 
