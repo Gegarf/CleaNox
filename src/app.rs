@@ -1,13 +1,15 @@
 mod ui;
 
-use crate::delete::{DeleteMode, DeleteOutcome, days, delete_if_still_eligible, is_eligible};
-use crate::scan::{FileMatch, ScanOutcome, path_matches_patterns, scan_directory};
+use crate::delete::{
+    DeleteMode, DeleteOutcome, DeletePlan, DeleteResult, Destination, days,
+    delete_if_still_eligible, is_eligible,
+};
+use crate::scan::{FileMatch, ScanOutcome, scan_directory};
 use crate::settings::{
     default_file_patterns, default_folder, load_file_patterns, load_last_delete_mode,
     load_last_scanned_folder, save_file_patterns, save_last_scanned_folder, validate_file_pattern,
 };
 use crate::update::{AvailableUpdate, check_latest_release, download_and_install_update};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -41,7 +43,10 @@ pub(crate) struct AudioNdbApp {
     mode: DeleteMode,
     scan_receiver: Option<Receiver<ScanOutcome>>,
     delete_receiver: Option<Receiver<DeleteOutcome>>,
-    confirm_delete: bool,
+    scanned_root: Option<PathBuf>,
+    confirm_delete: Option<DeletePlan>,
+    delete_plan: Option<DeletePlan>,
+    delete_summary: Option<String>,
     window_centered: bool,
 }
 
@@ -100,7 +105,10 @@ impl Default for AudioNdbApp {
             mode,
             scan_receiver: None,
             delete_receiver: None,
-            confirm_delete: false,
+            scanned_root: None,
+            confirm_delete: None,
+            delete_plan: None,
+            delete_summary: None,
             window_centered: false,
         }
     }
@@ -108,18 +116,25 @@ impl Default for AudioNdbApp {
 
 impl AudioNdbApp {
     fn is_busy(&self) -> bool {
-        self.scan_receiver.is_some() || self.delete_receiver.is_some()
+        self.scan_receiver.is_some()
+            || self.delete_receiver.is_some()
+            || self.confirm_delete.is_some()
     }
 
     fn eligible_count(&self) -> usize {
         let now = SystemTime::now();
         self.files
             .iter()
-            .filter(|file| {
-                path_matches_patterns(&file.path, &self.file_patterns)
-                    && is_eligible(file.modified, self.mode, now)
-            })
+            .filter(|file| is_eligible(file.modified, self.mode, now))
             .count()
+    }
+
+    fn invalidate_results(&mut self) {
+        self.scanned_root = None;
+        self.files.clear();
+        self.scan_errors.clear();
+        self.confirm_delete = None;
+        self.delete_summary = None;
     }
 
     fn add_file_pattern(&mut self) {
@@ -189,11 +204,15 @@ impl AudioNdbApp {
     }
 
     fn store_file_patterns(&mut self, patterns: Vec<String>) -> bool {
+        if self.is_busy() {
+            self.options_message =
+                Some(("Attendez la fin de l’opération en cours.".to_owned(), true));
+            return false;
+        }
         match save_file_patterns(&patterns) {
             Ok(()) => {
                 self.file_patterns = patterns;
-                self.files
-                    .retain(|file| path_matches_patterns(&file.path, &self.file_patterns));
+                self.invalidate_results();
                 self.clear_settings_error("Impossible de charger les types de fichiers :");
                 self.options_message = Some((
                     "Motifs enregistrés. Relancez l’analyse pour actualiser les résultats."
@@ -227,8 +246,8 @@ impl AudioNdbApp {
     /// Vérifie le dossier choisi puis lance son analyse en arrière-plan.
     fn start_scan(&mut self) {
         let root = PathBuf::from(self.folder.trim());
-        match fs::metadata(&root) {
-            Ok(metadata) if metadata.is_dir() => {}
+        let scan_root = match root.canonicalize() {
+            Ok(path) if path.is_dir() => path,
             Ok(_) => {
                 self.settings_error = Some(format!(
                     "Le chemin « {} » n'est pas un dossier.",
@@ -240,13 +259,13 @@ impl AudioNdbApp {
                 self.settings_error = Some(format!("Impossible d'ouvrir le dossier : {error}"));
                 return;
             }
-        }
+        };
 
         self.settings_error = save_last_scanned_folder(&root)
             .err()
             .map(|error| format!("Impossible d'enregistrer le dernier dossier : {error}"));
-        self.files.clear();
-        self.scan_errors.clear();
+        self.invalidate_results();
+        self.scanned_root = Some(scan_root.clone());
         let (sender, receiver) = mpsc::channel();
         self.scan_receiver = Some(receiver);
         let patterns = self.file_patterns.clone();
@@ -255,7 +274,12 @@ impl AudioNdbApp {
                 files: Vec::new(),
                 errors: Vec::new(),
             };
-            scan_directory(&root, &patterns, &mut outcome.files, &mut outcome.errors);
+            scan_directory(
+                &scan_root,
+                &patterns,
+                &mut outcome.files,
+                &mut outcome.errors,
+            );
             outcome
                 .files
                 .sort_by(|left, right| left.path.cmp(&right.path));
@@ -263,36 +287,67 @@ impl AudioNdbApp {
         });
     }
 
-    /// Supprime en arrière-plan les fichiers éligibles, après une nouvelle vérification.
-    fn start_delete(&mut self) {
-        let mode = self.mode;
-        let patterns = self.file_patterns.clone();
+    fn confirm_deletion(&mut self) {
+        let Some(root) = self.scanned_root.clone() else {
+            return;
+        };
         let now = SystemTime::now();
-        let paths: Vec<PathBuf> = self
+        let files: Vec<_> = self
             .files
             .iter()
-            .filter(|file| {
-                path_matches_patterns(&file.path, &patterns)
-                    && is_eligible(file.modified, mode, now)
-            })
-            .map(|file| file.path.clone())
+            .filter(|file| is_eligible(file.modified, self.mode, now))
+            .cloned()
             .collect();
-        if paths.is_empty() {
-            return;
+        if !files.is_empty() {
+            self.confirm_delete = Some(DeletePlan {
+                root,
+                files,
+                mode: self.mode,
+                patterns: self.file_patterns.clone(),
+                destination: Destination::Trash,
+            });
         }
+    }
 
+    /// Supprime uniquement les fichiers du plan confirmé.
+    fn start_delete(&mut self, plan: DeletePlan) {
         let (sender, receiver) = mpsc::channel();
         self.delete_receiver = Some(receiver);
+        let DeletePlan {
+            root,
+            files,
+            mode,
+            patterns,
+            destination,
+        } = plan;
+        self.delete_plan = Some(DeletePlan {
+            root: root.clone(),
+            files: Vec::new(),
+            mode,
+            patterns: patterns.clone(),
+            destination,
+        });
         thread::spawn(move || {
-            let mut outcome = DeleteOutcome {
-                deleted: Vec::new(),
-                errors: Vec::new(),
-            };
-            for path in paths {
-                match delete_if_still_eligible(&path, mode, &patterns) {
-                    Ok(true) => outcome.deleted.push(path),
-                    Ok(false) => {}
-                    Err(error) => outcome.errors.push(format!("{} : {error}", path.display())),
+            let mut outcome = DeleteOutcome::default();
+            for file in files {
+                match delete_if_still_eligible(&file, &root, mode, &patterns, destination) {
+                    Ok(DeleteResult::Deleted) => outcome.deleted.push(file.path),
+                    Ok(DeleteResult::Skipped(reason)) => {
+                        outcome.skipped += 1;
+                        outcome
+                            .errors
+                            .push(format!("{} : {reason}", file.path.display()));
+                    }
+                    Ok(DeleteResult::TrashFailed(error)) => {
+                        outcome.errors.push(format!(
+                            "{} : mise à la corbeille impossible ({error})",
+                            file.path.display()
+                        ));
+                        outcome.unavailable.push(file);
+                    }
+                    Err(error) => outcome
+                        .errors
+                        .push(format!("{} : {error}", file.path.display())),
                 }
             }
             let _ = sender.send(outcome);
@@ -370,10 +425,28 @@ impl AudioNdbApp {
                 self.delete_receiver = None;
                 self.files
                     .retain(|file| !outcome.deleted.contains(&file.path));
+                if let Some(mut plan) = self.delete_plan.take() {
+                    let action = match plan.destination {
+                        Destination::Trash => "mis à la corbeille",
+                        Destination::Permanent => "supprimé(s) définitivement",
+                    };
+                    let failed = outcome.errors.len() - outcome.skipped;
+                    self.delete_summary = Some(format!(
+                        "{} fichier(s) {action} · {} ignoré(s) · {failed} échec(s)",
+                        outcome.deleted.len(),
+                        outcome.skipped,
+                    ));
+                    if !outcome.unavailable.is_empty() {
+                        plan.files = outcome.unavailable;
+                        plan.destination = Destination::Permanent;
+                        self.confirm_delete = Some(plan);
+                    }
+                }
                 self.scan_errors = outcome.errors;
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.delete_receiver = None;
+                self.delete_plan = None;
                 self.scan_errors
                     .push("La suppression s'est interrompue de façon inattendue.".to_owned());
             }
@@ -424,7 +497,11 @@ impl AudioNdbApp {
             picker = picker.set_directory(current);
         }
         if let Some(path) = picker.pick_folder() {
-            self.folder = path.to_string_lossy().into_owned();
+            let folder = path.to_string_lossy();
+            if folder != self.folder {
+                self.folder = folder.into_owned();
+                self.invalidate_results();
+            }
         }
     }
 }

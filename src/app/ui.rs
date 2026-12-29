@@ -1,5 +1,5 @@
 use super::{AudioNdbApp, DeleteMode, PatternAction, days, is_eligible};
-use crate::delete::SECONDS_PER_DAY;
+use crate::delete::{Destination, SECONDS_PER_DAY};
 use crate::settings::save_last_delete_mode;
 use crate::theme::{ThemeColors, apply_theme, popup_frame};
 use eframe::egui::{self, Color32, RichText};
@@ -131,7 +131,7 @@ impl eframe::App for AudioNdbApp {
                                             colors.text,
                                             colors.control,
                                         );
-                                        if options_response.clicked() {
+                                        if options_response.clicked() && !self.is_busy() {
                                             self.options_open = true;
                                         }
                                     },
@@ -157,12 +157,18 @@ impl eframe::App for AudioNdbApp {
                                     - 124.0
                                     - ui.spacing().item_spacing.x)
                                     .max(180.0);
-                                ui.add_sized(
+                                let can_edit_folder = self.scan_receiver.is_none()
+                                    && self.delete_receiver.is_none();
+                                let response = ui.add_sized(
                                     [width, 36.0],
                                     egui::TextEdit::singleline(&mut self.folder)
+                                        .interactive(can_edit_folder)
                                         .hint_text("Sélectionnez un dossier…")
                                         .vertical_align(egui::Align::Center),
                                 );
+                                if response.changed() {
+                                    self.invalidate_results();
+                                }
                                 if ui
                                     .add_enabled(
                                         !self.is_busy(),
@@ -240,7 +246,7 @@ impl eframe::App for AudioNdbApp {
                                 }
                                 if ui
                                     .add_enabled(
-                                        !self.is_busy() && eligible_count > 0,
+                                        !self.is_busy() && !self.files.is_empty() && eligible_count > 0,
                                         action_button(
                                             &format!("Supprimer ({eligible_count})"),
                                             colors.danger,
@@ -250,7 +256,7 @@ impl eframe::App for AudioNdbApp {
                                     )
                                     .clicked()
                                 {
-                                    self.confirm_delete = true;
+                                    self.confirm_deletion();
                                 }
                             });
                         });
@@ -369,6 +375,9 @@ impl eframe::App for AudioNdbApp {
                                 .color(colors.error),
                         );
                     }
+                    if let Some(summary) = &self.delete_summary {
+                        ui.label(summary);
+                    }
                     if !self.scan_errors.is_empty() {
                         egui::CollapsingHeader::new(format!(
                             "Détails des erreurs ({})",
@@ -387,80 +396,51 @@ impl eframe::App for AudioNdbApp {
                 });
             });
 
-        if self.confirm_delete {
-            let mut is_open = self.confirm_delete;
-            let mut confirmed = false;
-            let mut close_requested = false;
-            let count = eligible_count;
-            egui::Window::new("Confirmer la suppression")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .default_width(430.0)
-                .open(&mut is_open)
+        if let Some(plan) = &self.confirm_delete {
+            let permanent = plan.destination == Destination::Permanent;
+            let response = egui::Modal::new(egui::Id::new("confirmation_suppression"))
                 .frame(popup_frame(ctx, &colors, self.dark_mode))
                 .show(ctx, |ui| {
-                    ui.set_min_width(398.0);
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Suppression définitive")
-                                .size(18.0)
-                                .strong()
-                                .color(colors.danger),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(format!("{count} fichier(s) concerné(s)."));
-                        ui.label(
-                            RichText::new(format!(
-                                "Vous allez supprimer {}.",
-                                self.mode.description()
-                            ))
-                            .size(12.0)
-                            .color(colors.muted),
-                        );
-                        ui.label(
-                            RichText::new("Cette action est irréversible.")
-                                .size(11.0)
-                                .color(colors.error),
-                        );
-                        ui.add_space(16.0);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add(action_button(
-                                    "Annuler",
-                                    colors.control,
-                                    colors.button_text,
-                                    120.0,
-                                ))
-                                .clicked()
-                            {
-                                close_requested = true;
-                            }
-                            if ui
-                                .add(action_button(
-                                    "Supprimer définitivement",
-                                    colors.danger,
-                                    colors.button_text,
-                                    210.0,
-                                ))
-                                .clicked()
-                            {
-                                confirmed = true;
-                                close_requested = true;
-                            }
-                        });
-                    });
+                    ui.set_width(440.0);
+                    ui.heading(RichText::new(if permanent {
+                        "Confirmer la suppression définitive"
+                    } else {
+                        "Confirmer la mise à la corbeille"
+                    }).color(colors.danger));
+                    ui.label(format!("Dossier : {}", plan.root.display()));
+                    ui.label(format!(
+                        "{} fichier(s) · {}",
+                        plan.files.len(),
+                        format_size(plan.total_size()),
+                    ));
+                    ui.label(format!("Critère : {}", plan.mode.description()));
+                    for warning in plan.warnings() {
+                        ui.label(RichText::new(warning).strong().color(colors.error));
+                    }
+                    if permanent {
+                        ui.label(RichText::new(
+                            "La mise à la corbeille a échoué pour ces fichiers. Leur suppression définitive est irréversible."
+                        ).strong().color(colors.error));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let cancel = ui.add(action_button(
+                            "Annuler", colors.control, colors.button_text, 120.0,
+                        )).clicked();
+                        let confirm = ui.add(action_button(
+                            if permanent { "Supprimer définitivement" } else { "Mettre à la corbeille" },
+                            colors.danger, colors.button_text, 210.0,
+                        )).clicked();
+                        (cancel, confirm)
+                    }).inner
                 });
-            if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-                close_requested = true;
-            }
-            if close_requested {
-                is_open = false;
-            }
-            self.confirm_delete = is_open;
-            if confirmed {
-                self.start_delete();
+            let (cancel, confirm) = response.inner;
+            if confirm {
+                if let Some(plan) = self.confirm_delete.take() {
+                    self.start_delete(plan);
+                }
+            } else if cancel || response.should_close() {
+                self.confirm_delete = None;
             }
         }
 

@@ -1,12 +1,51 @@
-use std::fs;
+use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct FileMatch {
     pub(crate) path: PathBuf,
     pub(crate) size: u64,
     pub(crate) modified: SystemTime,
+    pub(crate) identity: FileIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileIdentity {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+
+impl FileIdentity {
+    pub(crate) fn from_metadata(metadata: &Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            }
+        }
+        #[cfg(not(unix))]
+        Self {
+            created: metadata.created().ok(),
+        }
+    }
+}
+
+pub(crate) fn is_link_or_reparse_point(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
 }
 
 pub(crate) struct ScanOutcome {
@@ -41,34 +80,31 @@ pub(crate) fn scan_directory(
             }
         };
         let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
             Err(error) => {
-                errors.push(format!("type de '{}' : {error}", path.display()));
+                errors.push(format!("métadonnées de '{}' : {error}", path.display()));
                 continue;
             }
         };
 
-        if file_type.is_dir() {
+        if is_link_or_reparse_point(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
             scan_directory(&path, patterns, files, errors);
-        } else if file_type.is_file()
-            && path
-                .file_name()
-                .is_some_and(|name| is_target_file_name(name, patterns))
-        {
-            match fs::metadata(&path) {
-                Ok(metadata) => match metadata.modified() {
-                    Ok(modified) => files.push(FileMatch {
-                        path,
-                        size: metadata.len(),
-                        modified,
-                    }),
-                    Err(error) => errors.push(format!(
-                        "date de modification de '{}' : {error}",
-                        path.display()
-                    )),
-                },
-                Err(error) => errors.push(format!("métadonnées de '{}' : {error}", path.display())),
+        } else if metadata.is_file() && path_matches_patterns(&path, patterns) {
+            match metadata.modified() {
+                Ok(modified) => files.push(FileMatch {
+                    path,
+                    size: metadata.len(),
+                    modified,
+                    identity: FileIdentity::from_metadata(&metadata),
+                }),
+                Err(error) => errors.push(format!(
+                    "date de modification de '{}' : {error}",
+                    path.display()
+                )),
             }
         }
     }

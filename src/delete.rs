@@ -1,4 +1,4 @@
-use crate::scan::path_matches_patterns;
+use crate::scan::{FileIdentity, FileMatch, is_link_or_reparse_point, path_matches_patterns};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
@@ -61,9 +61,83 @@ impl DeleteMode {
     }
 }
 
+pub(crate) struct DeletePlan {
+    pub(crate) root: PathBuf,
+    pub(crate) files: Vec<FileMatch>,
+    pub(crate) mode: DeleteMode,
+    pub(crate) patterns: Vec<String>,
+    pub(crate) destination: Destination,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Trash,
+    Permanent,
+}
+
+#[derive(Default)]
 pub(crate) struct DeleteOutcome {
     pub(crate) deleted: Vec<PathBuf>,
+    pub(crate) unavailable: Vec<FileMatch>,
+    pub(crate) skipped: usize,
     pub(crate) errors: Vec<String>,
+}
+
+pub(crate) enum DeleteResult {
+    Deleted,
+    Skipped(&'static str),
+    TrashFailed(trash::Error),
+}
+
+impl DeletePlan {
+    pub(crate) fn total_size(&self) -> u64 {
+        self.files.iter().map(|file| file.size).sum()
+    }
+
+    pub(crate) fn warnings(&self) -> Vec<&'static str> {
+        let mut warnings = Vec::new();
+        if self.root.parent().is_none() {
+            warnings.push("Ce dossier est la racine d’un disque ou d’un partage.");
+        }
+
+        let system_paths = [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramData",
+        ]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain(["/etc", "/usr", "/var", "/System", "/Library"].map(PathBuf::from));
+        if system_paths
+            .filter_map(|path| path.canonicalize().ok())
+            .any(|path| self.root.starts_with(path))
+        {
+            warnings.push("Le dossier analysé est un dossier système ou se trouve dans celui-ci.");
+        }
+
+        if ["USERPROFILE", "HOME"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .filter_map(|path| fs::canonicalize(PathBuf::from(path)).ok())
+            .any(|home| home == self.root)
+        {
+            warnings.push("L’analyse couvre tout le dossier utilisateur.");
+        }
+
+        if self.patterns.iter().any(|pattern| {
+            pattern.contains('*')
+                && pattern
+                    .chars()
+                    .filter(|character| character.is_alphanumeric())
+                    .count()
+                    <= 2
+        }) {
+            warnings.push("Un motif très large peut sélectionner des fichiers sans rapport.");
+        }
+        warnings
+    }
 }
 
 /// Détermine si la date de modification correspond au critère de suppression.
@@ -76,24 +150,56 @@ pub(crate) fn is_eligible(modified: SystemTime, mode: DeleteMode, now: SystemTim
     }
 }
 
-/// Revalide le fichier juste avant sa suppression pour éviter une suppression obsolète.
+/// Revalide le fichier confirmé avant d’appeler le système de fichiers.
 pub(crate) fn delete_if_still_eligible(
-    path: &Path,
+    file: &FileMatch,
+    root: &Path,
     mode: DeleteMode,
     patterns: &[String],
-) -> io::Result<bool> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() || !path_matches_patterns(path, patterns) {
-        return Ok(false);
+    destination: Destination,
+) -> io::Result<DeleteResult> {
+    let path = &file.path;
+    let Some(parent) = path.parent().filter(|parent| parent.starts_with(root)) else {
+        return Ok(DeleteResult::Skipped("hors du dossier analysé"));
+    };
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(DeleteResult::Skipped("fichier disparu"));
+        }
+        Err(error) => return Err(error),
+    };
+    if parent.canonicalize()? != parent
+        || !metadata.is_file()
+        || is_link_or_reparse_point(&metadata)
+        || !path_matches_patterns(path, patterns)
+    {
+        return Ok(DeleteResult::Skipped("chemin ou type de fichier modifié"));
     }
 
     let modified = metadata.modified()?;
     if !is_eligible(modified, mode, SystemTime::now()) {
-        return Ok(false);
+        return Ok(DeleteResult::Skipped("fichier devenu non éligible"));
+    }
+    if modified != file.modified
+        || metadata.len() != file.size
+        || FileIdentity::from_metadata(&metadata) != file.identity
+    {
+        return Ok(DeleteResult::Skipped(
+            "fichier modifié ou remplacé depuis l’analyse",
+        ));
     }
 
-    fs::remove_file(path)?;
-    Ok(true)
+    match destination {
+        Destination::Trash => match trash::delete(path) {
+            Ok(()) => Ok(DeleteResult::Deleted),
+            Err(error) => Ok(DeleteResult::TrashFailed(error)),
+        },
+        Destination::Permanent => {
+            fs::remove_file(path)?;
+            Ok(DeleteResult::Deleted)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -113,33 +219,61 @@ mod tests {
     #[test]
     fn deletes_only_a_regular_matching_eligible_file() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let path = directory.path().join("clip.wmv");
+        let root = directory.path().canonicalize()?;
+        let path = root.join("clip.wmv");
         fs::write(&path, "test")?;
+        let metadata = fs::metadata(&path)?;
+        let file = FileMatch {
+            path: path.clone(),
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            identity: FileIdentity::from_metadata(&metadata),
+        };
         let patterns = vec!["*.wmv".into()];
-        assert!(!delete_if_still_eligible(
-            &path,
-            DeleteMode::OlderThan(days(90)),
-            &patterns
-        )?);
-        assert!(!delete_if_still_eligible(
-            &path,
-            DeleteMode::All,
-            &["audio.ndf".into()]
-        )?);
-        assert!(path.is_file());
-        assert!(delete_if_still_eligible(&path, DeleteMode::All, &patterns)?);
-        assert_eq!(
-            delete_if_still_eligible(&path, DeleteMode::All, &patterns)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::NotFound
-        );
+        let delete = |mode, patterns: &[String]| {
+            delete_if_still_eligible(&file, &root, mode, patterns, Destination::Permanent)
+        };
+        assert!(matches!(
+            delete(DeleteMode::OlderThan(days(90)), &patterns)?,
+            DeleteResult::Skipped("fichier devenu non éligible")
+        ));
+        assert!(matches!(
+            delete(DeleteMode::All, &["audio.ndf".into()])?,
+            DeleteResult::Skipped(_)
+        ));
+        fs::write(&path, "test modifié")?;
+        assert!(matches!(
+            delete(DeleteMode::All, &patterns)?,
+            DeleteResult::Skipped(_)
+        ));
+
+        // Un fichier modifié peut être supprimé après une nouvelle analyse.
+        let metadata = fs::metadata(&path)?;
+        let file = FileMatch {
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            identity: FileIdentity::from_metadata(&metadata),
+            ..file
+        };
+        let delete = || {
+            delete_if_still_eligible(
+                &file,
+                &root,
+                DeleteMode::All,
+                &patterns,
+                Destination::Permanent,
+            )
+        };
+        let other = root.join("autre.wmv");
+        fs::write(&other, "test")?;
+        assert!(matches!(delete()?, DeleteResult::Deleted));
+        assert!(other.is_file());
+        assert!(matches!(
+            delete()?,
+            DeleteResult::Skipped("fichier disparu")
+        ));
         fs::create_dir(&path)?;
-        assert!(!delete_if_still_eligible(
-            &path,
-            DeleteMode::All,
-            &patterns
-        )?);
+        assert!(matches!(delete()?, DeleteResult::Skipped(_)));
         Ok(())
     }
 }
