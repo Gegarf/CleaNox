@@ -11,7 +11,9 @@ use crate::settings::{
     load_last_delete_mode, load_last_scanned_folder, save_file_patterns, save_last_scanned_folder,
     validate_file_pattern,
 };
-use crate::update::{AvailableUpdate, check_latest_release, download_and_install_update};
+use crate::update::{
+    AvailableUpdate, ReleaseAvailability, check_latest_release, download_and_install_update,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -94,7 +96,7 @@ pub(crate) struct AudioNdbApp {
     dark_mode: bool,
     options_open: bool,
     help_open: bool,
-    update_check_receiver: Option<Receiver<Result<Option<AvailableUpdate>, String>>>,
+    update_check_receiver: Option<Receiver<Result<ReleaseAvailability, String>>>,
     update_download_receiver: Option<Receiver<Result<(), String>>>,
     available_update: Option<AvailableUpdate>,
     update_status: Option<String>,
@@ -418,15 +420,22 @@ impl AudioNdbApp {
     fn poll_workers(&mut self) {
         let update_result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
         match update_result {
-            Some(Ok(Ok(Some(update)))) => {
+            Some(Ok(Ok(ReleaseAvailability::Available(update)))) => {
                 self.update_check_receiver = None;
                 self.available_update = Some(update);
                 self.update_status = None;
             }
-            Some(Ok(Ok(None))) => {
+            Some(Ok(Ok(ReleaseAvailability::UpToDate))) => {
                 self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some("CleaNox est à jour.".to_owned());
+            }
+            Some(Ok(Ok(ReleaseAvailability::Pending(version)))) => {
+                self.update_check_receiver = None;
+                self.available_update = None;
+                self.update_status = Some(format!(
+                    "Mise à jour pas encore disponible. Les fichiers de la version {version} sont en cours de publication."
+                ));
             }
             Some(Ok(Err(error))) => {
                 self.update_check_receiver = None;

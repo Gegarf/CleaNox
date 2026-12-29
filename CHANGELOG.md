@@ -18,5 +18,6 @@
   récupérable après vidage de la corbeille.
 - Mémorisation du thème clair ou sombre et migration de l’ancien critère de 60 jours vers 90 jours.
 - Vérification SHA-256 des mises à jour Windows, sauvegarde de l’exécutable et restauration en
-  cas d’échec de l’installation.
+  cas d’échec de l’installation. Une publication incomplète affiche « Mise à jour pas encore
+  disponible ».
 - Découpage du code en modules, tests automatisés et vérifications Windows dans GitHub Actions.

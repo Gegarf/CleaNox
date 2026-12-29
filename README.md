@@ -49,7 +49,7 @@ Le dossier, le critère, les motifs et le thème sont mémorisés dans le dossie
 
 ## Mises à jour
 
-Sous Windows, ouvrez **À propos de** pour installer une version disponible. À partir de la version 2.0.0, CleaNox vérifie `CleaNox.exe.sha256` avant d’installer l’exécutable. Une empreinte absente ou incorrecte bloque l’installation. Si le dossier est protégé en écriture, déplacez l’exécutable vers un dossier accessible. Si le remplacement échoue, CleaNox tente de restaurer et de relancer la version précédente.
+Sous Windows, ouvrez **À propos de** pour installer une version disponible. À partir de la version 2.0.0, CleaNox vérifie `CleaNox.exe.sha256` avant d’installer l’exécutable. Pendant la publication, la mise à jour reste indisponible tant que l’exécutable et son empreinte ne sont pas tous deux en ligne. Une empreinte incorrecte bloque l’installation. Si le dossier est protégé en écriture, déplacez l’exécutable vers un dossier accessible. Si le remplacement échoue, CleaNox tente de restaurer et de relancer la version précédente.
 
 Depuis une version 1.2.x, la première mise à jour suit le mécanisme de cette ancienne version et retrouve l’exécutable grâce au nom `CleaNox.exe`.
 

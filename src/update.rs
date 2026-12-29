@@ -13,6 +13,7 @@ struct GitHubRelease {
 #[derive(serde::Deserialize)]
 struct GitHubReleaseAsset {
     name: String,
+    state: String,
     browser_download_url: String,
 }
 
@@ -23,7 +24,13 @@ pub(crate) struct AvailableUpdate {
     checksum_url: String,
 }
 
-pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
+pub(crate) enum ReleaseAvailability {
+    UpToDate,
+    Pending(semver::Version),
+    Available(AvailableUpdate),
+}
+
+pub(crate) fn check_latest_release() -> Result<ReleaseAvailability, String> {
     let release = reqwest::blocking::Client::builder()
         .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
@@ -43,26 +50,30 @@ pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> 
 fn release_update(
     release: GitHubRelease,
     current: &semver::Version,
-) -> Result<Option<AvailableUpdate>, String> {
+) -> Result<ReleaseAvailability, String> {
     let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
         .map_err(|error| format!("version publiée invalide : {error}"))?;
     if &latest <= current {
-        return Ok(None);
+        return Ok(ReleaseAvailability::UpToDate);
     }
 
     let asset_url = |name| {
         release
             .assets
             .iter()
-            .find(|asset| asset.name == name)
+            .find(|asset| asset.name == name && asset.state == "uploaded")
             .map(|asset| asset.browser_download_url.clone())
-            .ok_or_else(|| format!("le fichier {name} est absent de la dernière publication"))
     };
-    Ok(Some(AvailableUpdate {
-        version: latest,
-        download_url: asset_url("CleaNox.exe")?,
-        checksum_url: asset_url("CleaNox.exe.sha256")?,
-    }))
+    match (asset_url("CleaNox.exe"), asset_url("CleaNox.exe.sha256")) {
+        (Some(download_url), Some(checksum_url)) => {
+            Ok(ReleaseAvailability::Available(AvailableUpdate {
+                version: latest,
+                download_url,
+                checksum_url,
+            }))
+        }
+        _ => Ok(ReleaseAvailability::Pending(latest)),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -243,16 +254,59 @@ mod tests {
         Ok(())
     }
 
+    fn github_asset(name: &str, state: &str) -> GitHubReleaseAsset {
+        GitHubReleaseAsset {
+            name: name.to_owned(),
+            state: state.to_owned(),
+            browser_download_url: format!("https://example.test/{name}"),
+        }
+    }
+
     #[test]
-    fn rejects_a_release_without_checksum_asset() {
+    fn waits_for_both_published_update_assets() {
+        let current = semver::Version::new(2, 0, 0);
+        let latest = semver::Version::new(2, 0, 1);
+        for assets in [
+            vec![],
+            vec![github_asset("CleaNox.exe", "uploaded")],
+            vec![github_asset("CleaNox.exe.sha256", "uploaded")],
+            vec![
+                github_asset("CleaNox.exe", "uploaded"),
+                github_asset("CleaNox.exe.sha256", "starter"),
+            ],
+        ] {
+            let release = GitHubRelease {
+                tag_name: "v2.0.1".to_owned(),
+                assets,
+            };
+            assert!(matches!(
+                release_update(release, &current),
+                Ok(ReleaseAvailability::Pending(version)) if version == latest,
+            ));
+        }
+
         let release = GitHubRelease {
             tag_name: "v2.0.1".to_owned(),
-            assets: vec![GitHubReleaseAsset {
-                name: "CleaNox.exe".to_owned(),
-                browser_download_url: "https://example.test/CleaNox.exe".to_owned(),
-            }],
+            assets: vec![
+                github_asset("CleaNox.exe", "uploaded"),
+                github_asset("CleaNox.exe.sha256", "uploaded"),
+            ],
         };
-        let result = release_update(release, &semver::Version::new(2, 0, 0));
-        assert!(matches!(result, Err(error) if error.contains("CleaNox.exe.sha256")));
+        assert!(matches!(
+            release_update(release, &current),
+            Ok(ReleaseAvailability::Available(update)) if update.version == latest,
+        ));
+    }
+
+    #[test]
+    fn does_not_report_incomplete_publication_for_an_existing_version() {
+        let release = GitHubRelease {
+            tag_name: "v2.0.0".to_owned(),
+            assets: vec![],
+        };
+        assert!(matches!(
+            release_update(release, &semver::Version::new(2, 0, 0)),
+            Ok(ReleaseAvailability::UpToDate),
+        ));
     }
 }
