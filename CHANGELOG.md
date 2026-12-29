@@ -4,6 +4,7 @@
 
 - Détection des fichiers dédupliqués et OneDrive à partir de leurs métadonnées. Les liens
   symboliques et les jonctions sont écartés à l’analyse et avant la suppression.
+- Affichage des chemins Windows sans préfixe technique, y compris pour les partages réseau.
 
 - Suppression liée au dossier et aux motifs analysés. La liste confirmée est figée et chaque
   fichier est revalidé avant la suppression.

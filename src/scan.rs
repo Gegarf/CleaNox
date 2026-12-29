@@ -1,3 +1,4 @@
+use crate::path_display::display_path;
 use crate::progress::Progress;
 use std::fs::{self, Metadata};
 use std::io;
@@ -94,7 +95,7 @@ pub(crate) fn scan_directory(
         Err(error) => {
             outcome
                 .errors
-                .push(format!("'{}' : {error}", directory.display()));
+                .push(format!("'{}' : {error}", display_path(directory)));
             return;
         }
     };
@@ -109,7 +110,7 @@ pub(crate) fn scan_directory(
             Err(error) => {
                 outcome.errors.push(format!(
                     "lecture d'une entrée dans '{}' : {error}",
-                    directory.display()
+                    display_path(directory)
                 ));
                 continue;
             }
@@ -120,9 +121,10 @@ pub(crate) fn scan_directory(
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
             Err(error) => {
-                outcome
-                    .errors
-                    .push(format!("métadonnées de '{}' : {error}", path.display()));
+                outcome.errors.push(format!(
+                    "métadonnées de '{}' : {error}",
+                    display_path(&path)
+                ));
                 continue;
             }
         };
@@ -142,7 +144,7 @@ pub(crate) fn scan_directory(
                 }),
                 Err(error) => outcome.errors.push(format!(
                     "date de modification de '{}' : {error}",
-                    path.display()
+                    display_path(&path)
                 )),
             }
         }

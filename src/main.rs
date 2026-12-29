@@ -2,6 +2,7 @@
 
 mod app;
 mod delete;
+mod path_display;
 mod progress;
 mod scan;
 mod settings;

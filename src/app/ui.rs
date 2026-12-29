@@ -1,5 +1,6 @@
 use super::{AudioNdbApp, DeleteMode, PatternAction, days, is_eligible};
 use crate::delete::{Destination, SECONDS_PER_DAY};
+use crate::path_display::display_path;
 use crate::settings::{save_dark_mode, save_last_delete_mode};
 use crate::theme::{ThemeColors, apply_theme, popup_frame};
 use eframe::egui::{self, Color32, RichText};
@@ -373,7 +374,7 @@ impl eframe::App for AudioNdbApp {
                                                 .show(ui, |ui| {
                                                     ui.spacing_mut().interact_size.y = 18.0;
                                                     ui.horizontal(|ui| {
-                                                        let path = file.path.display().to_string();
+                                                        let path = display_path(&file.path).into_owned();
                                                         let path_width = (
                                                             ui.available_width() - 265.0 - 2.0 * ui.spacing().item_spacing.x
                                                         ).max(0.0);
@@ -451,7 +452,7 @@ impl eframe::App for AudioNdbApp {
                     } else {
                         "Confirmer la mise à la corbeille"
                     }).color(colors.danger));
-                    ui.label(format!("Dossier : {}", plan.root.display()));
+                    ui.label(format!("Dossier : {}", display_path(&plan.root)));
                     ui.label(format!(
                         "{} fichier(s) · {}",
                         plan.files.len(),
@@ -471,7 +472,7 @@ impl eframe::App for AudioNdbApp {
                             egui::ScrollArea::vertical().max_height(140.0).show_rows(
                                 ui, 18.0, plan.files.len(), |ui, rows| {
                                     for index in rows {
-                                        let path = plan.files[index].path.display().to_string();
+                                        let path = display_path(&plan.files[index].path).into_owned();
                                         ui.add(egui::Label::new(&path).truncate()).on_hover_text(path);
                                     }
                                 },

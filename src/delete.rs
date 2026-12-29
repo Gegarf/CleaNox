@@ -1,3 +1,4 @@
+use crate::path_display::display_path;
 use crate::progress::Progress;
 use crate::scan::{FileIdentity, FileMatch, directory_has_link, path_matches_patterns};
 use std::collections::HashSet;
@@ -120,18 +121,19 @@ impl DeletePlan {
                     outcome.skipped += 1;
                     outcome
                         .errors
-                        .push(format!("{} : {reason}", file.path.display()));
+                        .push(format!("{} : {reason}", display_path(&file.path)));
                 }
                 Ok(DeleteResult::TrashFailed(error)) => {
                     outcome.errors.push(format!(
-                        "{} : mise à la corbeille impossible ({error})",
-                        file.path.display(),
+                        "{} : mise à la corbeille impossible ({})",
+                        display_path(&file.path),
+                        trash_error_message(&error),
                     ));
                     outcome.unavailable.push(file);
                 }
                 Err(error) => outcome
                     .errors
-                    .push(format!("{} : {error}", file.path.display())),
+                    .push(format!("{} : {error}", display_path(&file.path))),
             }
             progress.advance();
         }
@@ -187,6 +189,22 @@ impl DeletePlan {
         }
         warnings
     }
+}
+
+fn trash_error_message(error: &trash::Error) -> String {
+    #[cfg(windows)]
+    match error {
+        // La description fournie par la crate peut contenir un second chemin brut.
+        trash::Error::Os { code, .. } => return format!("erreur Windows 0x{:08X}", *code as u32),
+        trash::Error::CanonicalizePath { original } => {
+            return format!("impossible de résoudre {}", display_path(original));
+        }
+        trash::Error::CouldNotAccess { target } => {
+            return format!("impossible d’accéder à {}", display_path(Path::new(target)));
+        }
+        _ => {}
+    }
+    error.to_string()
 }
 
 /// Détermine si la date de modification correspond au critère de suppression.

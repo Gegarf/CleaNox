@@ -1,6 +1,7 @@
 mod ui;
 
 use crate::delete::{DeleteMode, DeleteOutcome, DeletePlan, Destination, days, is_eligible};
+use crate::path_display::display_path;
 use crate::progress::Progress;
 use crate::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
 use crate::settings::{
@@ -314,7 +315,7 @@ impl AudioNdbApp {
             Ok(_) => {
                 self.settings_error = Some(format!(
                     "Le chemin « {} » n'est pas un dossier.",
-                    root.display()
+                    display_path(&root)
                 ));
                 return;
             }

@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use crate::path_display::display_path;
 #[cfg(any(windows, test))]
 use std::io;
 use std::time::Duration;
@@ -101,7 +103,7 @@ pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<()
     let write_error = |error| {
         format!(
             "Impossible d’écrire dans « {} » : {error}. Placez CleaNox dans un dossier où vous avez le droit d’écrire, puis relancez-le.",
-            parent.display(),
+            display_path(parent),
         )
     };
     let staging = tempfile::Builder::new()
