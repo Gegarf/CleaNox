@@ -1,4 +1,6 @@
+use crate::progress::Progress;
 use crate::scan::{FileIdentity, FileMatch, is_link_or_reparse_point, path_matches_patterns};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
@@ -29,7 +31,7 @@ impl DeleteMode {
         match value {
             "all" => Ok(Self::All),
             "30" => Ok(Self::OlderThan(days(30))),
-            "90" => Ok(Self::OlderThan(days(90))),
+            "60" | "90" => Ok(Self::OlderThan(days(90))),
             "180" => Ok(Self::OlderThan(days(180))),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -77,19 +79,66 @@ pub(crate) enum Destination {
 
 #[derive(Default)]
 pub(crate) struct DeleteOutcome {
-    pub(crate) deleted: Vec<PathBuf>,
+    pub(crate) deleted: HashSet<PathBuf>,
+    pub(crate) cancelled: bool,
+    pub(crate) processed: usize,
+    pub(crate) total: usize,
     pub(crate) unavailable: Vec<FileMatch>,
     pub(crate) skipped: usize,
     pub(crate) errors: Vec<String>,
 }
 
-pub(crate) enum DeleteResult {
+enum DeleteResult {
     Deleted,
     Skipped(&'static str),
     TrashFailed(trash::Error),
 }
 
 impl DeletePlan {
+    pub(crate) fn execute(self, progress: &Progress) -> DeleteOutcome {
+        let Self {
+            root,
+            files,
+            mode,
+            patterns,
+            destination,
+        } = self;
+        let mut outcome = DeleteOutcome {
+            total: files.len(),
+            ..DeleteOutcome::default()
+        };
+        for file in files {
+            if progress.is_cancelled() {
+                outcome.cancelled = true;
+                break;
+            }
+            match delete_if_still_eligible(&file, &root, mode, &patterns, destination) {
+                Ok(DeleteResult::Deleted) => {
+                    outcome.deleted.insert(file.path);
+                }
+                Ok(DeleteResult::Skipped(reason)) => {
+                    outcome.skipped += 1;
+                    outcome
+                        .errors
+                        .push(format!("{} : {reason}", file.path.display()));
+                }
+                Ok(DeleteResult::TrashFailed(error)) => {
+                    outcome.errors.push(format!(
+                        "{} : mise à la corbeille impossible ({error})",
+                        file.path.display(),
+                    ));
+                    outcome.unavailable.push(file);
+                }
+                Err(error) => outcome
+                    .errors
+                    .push(format!("{} : {error}", file.path.display())),
+            }
+            progress.advance();
+        }
+        outcome.processed = progress.processed();
+        outcome
+    }
+
     pub(crate) fn total_size(&self) -> u64 {
         self.files.iter().map(|file| file.size).sum()
     }
@@ -151,7 +200,7 @@ pub(crate) fn is_eligible(modified: SystemTime, mode: DeleteMode, now: SystemTim
 }
 
 /// Revalide le fichier confirmé avant d’appeler le système de fichiers.
-pub(crate) fn delete_if_still_eligible(
+fn delete_if_still_eligible(
     file: &FileMatch,
     root: &Path,
     mode: DeleteMode,
@@ -214,6 +263,43 @@ mod tests {
         assert!(is_eligible(cutoff, mode, now));
         assert!(!is_eligible(cutoff + Duration::from_secs(1), mode, now));
         assert!(is_eligible(now + days(1), DeleteMode::All, now));
+    }
+
+    #[test]
+    fn processes_only_the_confirmed_plan_and_honours_cancellation() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().canonicalize()?;
+        let path = root.join("confirme.wmv");
+        fs::write(&path, "test")?;
+        let other = root.join("autre.wmv");
+        let metadata = fs::metadata(&path)?;
+        let file = FileMatch {
+            path: path.clone(),
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            identity: FileIdentity::from_metadata(&metadata),
+        };
+        let plan = || DeletePlan {
+            root: root.clone(),
+            files: vec![file.clone()],
+            mode: DeleteMode::All,
+            patterns: vec!["*.wmv".into()],
+            destination: Destination::Permanent,
+        };
+        let confirmed = plan();
+        fs::write(&other, "ajout après confirmation")?;
+        let progress = Progress::default();
+        progress.cancel();
+        let cancelled = plan().execute(&progress);
+        assert!(cancelled.cancelled);
+        assert_eq!(cancelled.processed, 0);
+        assert!(path.is_file());
+
+        let completed = confirmed.execute(&Progress::default());
+        assert_eq!(completed.deleted, HashSet::from([path]));
+        assert_eq!(completed.processed, 1);
+        assert!(other.is_file());
+        Ok(())
     }
 
     #[test]

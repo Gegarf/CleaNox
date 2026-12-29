@@ -2,6 +2,7 @@
 
 mod app;
 mod delete;
+mod progress;
 mod scan;
 mod settings;
 mod theme;
@@ -29,8 +30,8 @@ fn main() -> eframe::Result<()> {
             style.spacing.button_padding = egui::vec2(12.0, 8.0);
             style.spacing.interact_size = egui::vec2(40.0, 38.0);
             creation_context.egui_ctx.set_style(style);
-            apply_theme(&creation_context.egui_ctx, true);
             let mut app = AudioNdbApp::default();
+            apply_theme(&creation_context.egui_ctx, app.dark_mode());
             app.check_for_updates();
             Ok(Box::new(app))
         }),

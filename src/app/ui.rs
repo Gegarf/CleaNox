@@ -1,6 +1,6 @@
 use super::{AudioNdbApp, DeleteMode, PatternAction, days, is_eligible};
 use crate::delete::{Destination, SECONDS_PER_DAY};
-use crate::settings::save_last_delete_mode;
+use crate::settings::{save_dark_mode, save_last_delete_mode};
 use crate::theme::{ThemeColors, apply_theme, popup_frame};
 use eframe::egui::{self, Color32, RichText};
 use std::time::{Duration, SystemTime};
@@ -27,11 +27,12 @@ impl eframe::App for AudioNdbApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
-
         let now = SystemTime::now();
-        let eligible_count = self.eligible_count();
-        let total_size: u64 = self.files.iter().map(|file| file.size).sum();
+        if self.stats.computed_at.is_none_or(|computed| computed > now)
+            || self.stats.next_eligible.is_some_and(|next| next <= now)
+        {
+            self.refresh_stats(now);
+        }
         let colors = ThemeColors::new(self.dark_mode);
 
         egui::CentralPanel::default()
@@ -122,6 +123,14 @@ impl eframe::App for AudioNdbApp {
                                         if response.clicked() {
                                             self.dark_mode = !self.dark_mode;
                                             apply_theme(ctx, self.dark_mode);
+                                            match save_dark_mode(self.dark_mode) {
+                                                Ok(()) => self.clear_settings_error("Impossible de charger le thème :"),
+                                                Err(error) => {
+                                                    self.settings_error = Some(format!(
+                                                        "Impossible d'enregistrer le thème : {error}"
+                                                    ));
+                                                }
+                                            }
                                         }
                                         let options_response = ui
                                             .add(
@@ -162,8 +171,8 @@ impl eframe::App for AudioNdbApp {
                                     - 124.0
                                     - ui.spacing().item_spacing.x)
                                     .max(180.0);
-                                let can_edit_folder = self.scan_receiver.is_none()
-                                    && self.delete_receiver.is_none();
+                                let can_edit_folder = self.scan_task.is_none()
+                                    && self.delete_task.is_none();
                                 let response = ui.add_sized(
                                     [width, 36.0],
                                     egui::TextEdit::singleline(&mut self.folder)
@@ -205,9 +214,6 @@ impl eframe::App for AudioNdbApp {
                                 {
                                     self.start_scan();
                                 }
-                                if self.scan_receiver.is_some() {
-                                    ui.spinner();
-                                }
                                 ui.add_space(8.0);
                                 ui.label(RichText::new("Supprimer :").color(colors.muted));
                                 let previous_mode = self.mode;
@@ -236,6 +242,7 @@ impl eframe::App for AudioNdbApp {
                                         );
                                     });
                                 if self.mode != previous_mode {
+                                    self.refresh_stats(SystemTime::now());
                                     match save_last_delete_mode(self.mode) {
                                         Ok(()) => {
                                             self.clear_settings_error(
@@ -249,9 +256,10 @@ impl eframe::App for AudioNdbApp {
                                         }
                                     }
                                 }
+                                let eligible_count = self.stats.eligible_count;
                                 if ui
                                     .add_enabled(
-                                        !self.is_busy() && !self.files.is_empty() && eligible_count > 0,
+                                        !self.is_busy() && eligible_count > 0,
                                         action_button(
                                             &format!("Supprimer ({eligible_count})"),
                                             colors.danger,
@@ -264,6 +272,27 @@ impl eframe::App for AudioNdbApp {
                                     self.confirm_deletion();
                                 }
                             });
+                            if let Some(task) = &self.scan_task {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(format!(
+                                        "Analyse · {} entrée(s) parcourue(s)",
+                                        task.progress.processed(),
+                                    ));
+                                    cancel_task_button(ui, &task.progress);
+                                });
+                            }
+                            if let Some(task) = &self.delete_task {
+                                ui.horizontal(|ui| {
+                                    let processed = task.progress.processed();
+                                    ui.add(
+                                        egui::ProgressBar::new(processed as f32 / task.total as f32)
+                                            .text(format!("Suppression · {processed}/{}", task.total))
+                                            .desired_width(245.0),
+                                    );
+                                    cancel_task_button(ui, &task.progress);
+                                });
+                            }
                         });
 
                     ui.add_space(14.0);
@@ -279,7 +308,7 @@ impl eframe::App for AudioNdbApp {
                         stat_card(
                             &mut columns[1],
                             "À SUPPRIMER",
-                            eligible_count.to_string(),
+                            self.stats.eligible_count.to_string(),
                             self.mode.label(),
                             colors.highlight,
                             &colors,
@@ -287,15 +316,19 @@ impl eframe::App for AudioNdbApp {
                         stat_card(
                             &mut columns[2],
                             "ESPACE OCCUPÉ",
-                            format_size(total_size),
-                            "par les fichiers trouvés",
+                            format_size(self.stats.total_size),
+                            &format!(
+                                "{} récupérables après vidage de la corbeille",
+                                format_size(self.stats.eligible_size),
+                            ),
                             colors.accent,
                             &colors,
                         );
                     });
 
                     ui.add_space(14.0);
-                    let results_height = (ui.available_height() - 96.0).max(80.0);
+                    let summaries = self.delete_summaries.len() + usize::from(self.scan_summary.is_some());
+                    let results_height = (ui.available_height() - 96.0 - 24.0 * summaries as f32).max(80.0);
                     egui::Frame::new()
                         .fill(colors.panel)
                         .corner_radius(egui::CornerRadius::same(12))
@@ -316,13 +349,14 @@ impl eframe::App for AudioNdbApp {
                                 .show(ui, |ui| {
                                     file_table_header(ui, &colors);
                                 });
-                            egui::ScrollArea::both()
+                            const FILE_ROW_HEIGHT: f32 = 32.0;
+                            egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .max_height(results_height)
-                                .show(ui, |ui| {
+                                .show_rows(ui, FILE_ROW_HEIGHT, self.files.len().max(1), |ui, rows| {
                                     if self.files.is_empty() {
                                         ui.label(
-                                            RichText::new(if self.scan_receiver.is_some() {
+                                            RichText::new(if self.scan_task.is_some() {
                                                 "Analyse en cours…"
                                             } else {
                                                 "Aucun résultat à afficher, lancez une analyse."
@@ -330,25 +364,26 @@ impl eframe::App for AudioNdbApp {
                                             .color(colors.muted),
                                         );
                                     } else {
-                                        for (index, file) in self.files.iter().enumerate() {
+                                        for index in rows {
+                                            let file = &self.files[index];
                                             let old = is_eligible(file.modified, self.mode, now);
                                             egui::Frame::new()
-                                                .fill(if index % 2 == 0 {
-                                                    colors.row
-                                                } else {
-                                                    colors.panel
-                                                })
+                                                .fill(if index % 2 == 0 { colors.row } else { colors.panel })
                                                 .inner_margin(egui::Margin::symmetric(10, 7))
                                                 .show(ui, |ui| {
+                                                    ui.spacing_mut().interact_size.y = 18.0;
                                                     ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            RichText::new(file.path.display().to_string())
-                                                                .color(colors.text),
-                                                        );
+                                                        let path = file.path.display().to_string();
+                                                        let path_width = (
+                                                            ui.available_width() - 265.0 - 2.0 * ui.spacing().item_spacing.x
+                                                        ).max(0.0);
+                                                        ui.add_sized(
+                                                            [path_width, 18.0],
+                                                            egui::Label::new(RichText::new(&path).color(colors.text))
+                                                                .truncate(),
+                                                        ).on_hover_text(path);
                                                         ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
+                                                            egui::Layout::right_to_left(egui::Align::Center),
                                                             |ui| {
                                                                 ui.add_sized(
                                                                     [110.0, 18.0],
@@ -380,7 +415,10 @@ impl eframe::App for AudioNdbApp {
                                 .color(colors.error),
                         );
                     }
-                    if let Some(summary) = &self.delete_summary {
+                    if let Some(summary) = &self.scan_summary {
+                        ui.label(summary);
+                    }
+                    for summary in &self.delete_summaries {
                         ui.label(summary);
                     }
                     if !self.scan_errors.is_empty() {
@@ -401,7 +439,8 @@ impl eframe::App for AudioNdbApp {
                 });
             });
 
-        if let Some(plan) = &self.confirm_delete {
+        if let Some(confirmation) = &self.confirm_delete {
+            let plan = &confirmation.plan;
             let permanent = plan.destination == Destination::Permanent;
             let response = egui::Modal::new(egui::Id::new("confirmation_suppression"))
                 .frame(popup_frame(ctx, &colors, self.dark_mode))
@@ -416,16 +455,28 @@ impl eframe::App for AudioNdbApp {
                     ui.label(format!(
                         "{} fichier(s) · {}",
                         plan.files.len(),
-                        format_size(plan.total_size()),
+                        format_size(confirmation.total_size),
                     ));
                     ui.label(format!("Critère : {}", plan.mode.description()));
-                    for warning in plan.warnings() {
-                        ui.label(RichText::new(warning).strong().color(colors.error));
+                    for warning in &confirmation.warnings {
+                        ui.label(RichText::new(*warning).strong().color(colors.error));
                     }
                     if permanent {
                         ui.label(RichText::new(
                             "La mise à la corbeille a échoué pour ces fichiers. Leur suppression définitive est irréversible."
                         ).strong().color(colors.error));
+                    }
+                    if permanent {
+                        egui::CollapsingHeader::new("Fichiers concernés").show(ui, |ui| {
+                            egui::ScrollArea::vertical().max_height(140.0).show_rows(
+                                ui, 18.0, plan.files.len(), |ui, rows| {
+                                    for index in rows {
+                                        let path = plan.files[index].path.display().to_string();
+                                        ui.add(egui::Label::new(&path).truncate()).on_hover_text(path);
+                                    }
+                                },
+                            );
+                        });
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -441,8 +492,8 @@ impl eframe::App for AudioNdbApp {
                 });
             let (cancel, confirm) = response.inner;
             if confirm {
-                if let Some(plan) = self.confirm_delete.take() {
-                    self.start_delete(plan);
+                if let Some(confirmation) = self.confirm_delete.take() {
+                    self.start_delete(confirmation.plan);
                 }
             } else if cancel || response.should_close() {
                 self.confirm_delete = None;
@@ -723,6 +774,32 @@ impl eframe::App for AudioNdbApp {
             }
             self.help_open = is_open;
         }
+        if self.scan_task.is_some()
+            || self.delete_task.is_some()
+            || self.update_check_receiver.is_some()
+            || self.update_download_receiver.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if let Some(next) = self.stats.next_eligible {
+            // Le passage d’un seuil d’âge justifie un réveil ponctuel.
+            ctx.request_repaint_after(next.duration_since(SystemTime::now()).unwrap_or_default());
+        }
+    }
+}
+
+fn cancel_task_button(ui: &mut egui::Ui, progress: &crate::progress::Progress) {
+    let cancelling = progress.is_cancelled();
+    let label = if cancelling {
+        "Annulation en cours…"
+    } else {
+        "Annuler"
+    };
+    if ui
+        .add_enabled(!cancelling, egui::Button::new(label))
+        .clicked()
+    {
+        progress.cancel();
     }
 }
 
@@ -845,30 +922,40 @@ fn file_table_header(ui: &mut egui::Ui, colors: &ThemeColors) {
 }
 
 fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} octets")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} Ko", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} Mo", bytes as f64 / (1024.0 * 1024.0))
+    const KO: u64 = 1024;
+    const MO: u64 = KO * 1024;
+    const GO: u64 = MO * 1024;
+    const TO: u64 = GO * 1024;
+    for (unit, label) in [(TO, "To"), (GO, "Go"), (MO, "Mo"), (KO, "Ko")] {
+        if bytes >= unit {
+            return format!("{:.1} {label}", bytes as f64 / unit as f64);
+        }
     }
+    format!("{bytes} octets")
 }
 
 fn format_time(time: SystemTime) -> String {
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(duration) => {
-            let seconds = duration.as_secs();
-            let days_since_epoch = (seconds / SECONDS_PER_DAY) as i64;
-            let day_seconds = seconds % SECONDS_PER_DAY;
-            let (year, month, day) = civil_from_days(days_since_epoch);
-            format!(
-                "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-                day_seconds / 3_600,
-                (day_seconds % 3_600) / 60
-            )
+    let seconds = match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_secs()),
+        Err(error) => i64::try_from(error.duration().as_secs())
+            .map(|seconds| -seconds - i64::from(error.duration().subsec_nanos() != 0)),
+    };
+    let Ok(seconds) = seconds else {
+        return "date inconnue".to_owned();
+    };
+    if let Some(utc) = chrono::DateTime::from_timestamp(seconds, 0) {
+        let local = utc.with_timezone(&chrono::Local);
+        if let Some(date) = utc.naive_utc().checked_add_offset(*local.offset()) {
+            return date.format("%Y-%m-%d %H:%M").to_string();
         }
-        Err(_) => "date inconnue".to_owned(),
     }
+    let day_seconds = seconds.rem_euclid(SECONDS_PER_DAY as i64);
+    let (year, month, day) = civil_from_days(seconds.div_euclid(SECONDS_PER_DAY as i64));
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        day_seconds / 3_600,
+        (day_seconds % 3_600) / 60,
+    )
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {

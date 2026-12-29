@@ -1,16 +1,16 @@
 mod ui;
 
-use crate::delete::{
-    DeleteMode, DeleteOutcome, DeletePlan, DeleteResult, Destination, days,
-    delete_if_still_eligible, is_eligible,
-};
+use crate::delete::{DeleteMode, DeleteOutcome, DeletePlan, Destination, days, is_eligible};
+use crate::progress::Progress;
 use crate::scan::{FileMatch, ScanOutcome, scan_directory};
 use crate::settings::{
-    default_file_patterns, default_folder, load_file_patterns, load_last_delete_mode,
-    load_last_scanned_folder, save_file_patterns, save_last_scanned_folder, validate_file_pattern,
+    default_file_patterns, default_folder, load_dark_mode, load_file_patterns,
+    load_last_delete_mode, load_last_scanned_folder, save_file_patterns, save_last_scanned_folder,
+    validate_file_pattern,
 };
 use crate::update::{AvailableUpdate, check_latest_release, download_and_install_update};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::SystemTime;
@@ -20,6 +20,58 @@ enum PatternAction {
     Cancel,
     Remove(usize),
     Edit(usize),
+}
+
+struct FileTask<T> {
+    receiver: Receiver<T>,
+    progress: Arc<Progress>,
+    total: usize,
+}
+
+#[derive(Default)]
+struct FileStats {
+    total_size: u64,
+    eligible_count: usize,
+    eligible_size: u64,
+    computed_at: Option<SystemTime>,
+    next_eligible: Option<SystemTime>,
+}
+
+impl FileStats {
+    fn new(files: &[FileMatch], mode: DeleteMode, now: SystemTime) -> Self {
+        let mut stats = Self {
+            computed_at: Some(now),
+            ..Self::default()
+        };
+        for file in files {
+            stats.total_size += file.size;
+            if is_eligible(file.modified, mode, now) {
+                stats.eligible_count += 1;
+                stats.eligible_size += file.size;
+            } else if let DeleteMode::OlderThan(age) = mode
+                && let Some(next) = file.modified.checked_add(age)
+            {
+                stats.next_eligible = Some(stats.next_eligible.map_or(next, |old| old.min(next)));
+            }
+        }
+        stats
+    }
+}
+
+struct DeleteConfirmation {
+    warnings: Vec<&'static str>,
+    total_size: u64,
+    plan: DeletePlan,
+}
+
+impl From<DeletePlan> for DeleteConfirmation {
+    fn from(plan: DeletePlan) -> Self {
+        Self {
+            warnings: plan.warnings(),
+            total_size: plan.total_size(),
+            plan,
+        }
+    }
 }
 
 pub(crate) struct AudioNdbApp {
@@ -41,12 +93,14 @@ pub(crate) struct AudioNdbApp {
     files: Vec<FileMatch>,
     scan_errors: Vec<String>,
     mode: DeleteMode,
-    scan_receiver: Option<Receiver<ScanOutcome>>,
-    delete_receiver: Option<Receiver<DeleteOutcome>>,
+    scan_task: Option<FileTask<ScanOutcome>>,
+    scan_summary: Option<String>,
+    delete_task: Option<FileTask<DeleteOutcome>>,
     scanned_root: Option<PathBuf>,
-    confirm_delete: Option<DeletePlan>,
+    confirm_delete: Option<DeleteConfirmation>,
     delete_plan: Option<DeletePlan>,
-    delete_summary: Option<String>,
+    delete_summaries: Vec<String>,
+    stats: FileStats,
     window_centered: bool,
 }
 
@@ -83,10 +137,14 @@ impl Default for AudioNdbApp {
                 default_file_patterns()
             }
         };
+        let dark_mode = load_dark_mode().unwrap_or_else(|error| {
+            settings_errors.push(format!("Impossible de charger le thème : {error}"));
+            true
+        });
         let settings_error = (!settings_errors.is_empty()).then(|| settings_errors.join("\n"));
         Self {
             folder,
-            dark_mode: true,
+            dark_mode,
             options_open: false,
             help_open: false,
             update_check_receiver: None,
@@ -103,12 +161,14 @@ impl Default for AudioNdbApp {
             files: Vec::new(),
             scan_errors: Vec::new(),
             mode,
-            scan_receiver: None,
-            delete_receiver: None,
+            scan_task: None,
+            scan_summary: None,
+            delete_task: None,
             scanned_root: None,
             confirm_delete: None,
             delete_plan: None,
-            delete_summary: None,
+            delete_summaries: Vec::new(),
+            stats: FileStats::default(),
             window_centered: false,
         }
     }
@@ -116,18 +176,18 @@ impl Default for AudioNdbApp {
 
 impl AudioNdbApp {
     fn is_busy(&self) -> bool {
-        self.scan_receiver.is_some()
-            || self.delete_receiver.is_some()
+        self.scan_task.is_some()
+            || self.delete_task.is_some()
             || self.confirm_delete.is_some()
             || self.update_download_receiver.is_some()
     }
 
-    fn eligible_count(&self) -> usize {
-        let now = SystemTime::now();
-        self.files
-            .iter()
-            .filter(|file| is_eligible(file.modified, self.mode, now))
-            .count()
+    pub(crate) fn dark_mode(&self) -> bool {
+        self.dark_mode
+    }
+
+    fn refresh_stats(&mut self, now: SystemTime) {
+        self.stats = FileStats::new(&self.files, self.mode, now);
     }
 
     fn invalidate_results(&mut self) {
@@ -135,7 +195,9 @@ impl AudioNdbApp {
         self.files.clear();
         self.scan_errors.clear();
         self.confirm_delete = None;
-        self.delete_summary = None;
+        self.delete_summaries.clear();
+        self.scan_summary = None;
+        self.stats = FileStats::default();
     }
 
     fn add_file_pattern(&mut self) {
@@ -268,22 +330,21 @@ impl AudioNdbApp {
         self.invalidate_results();
         self.scanned_root = Some(scan_root.clone());
         let (sender, receiver) = mpsc::channel();
-        self.scan_receiver = Some(receiver);
+        let progress = Arc::new(Progress::default());
+        self.scan_task = Some(FileTask {
+            receiver,
+            progress: Arc::clone(&progress),
+            total: 0,
+        });
         let patterns = self.file_patterns.clone();
         thread::spawn(move || {
-            let mut outcome = ScanOutcome {
-                files: Vec::new(),
-                errors: Vec::new(),
-            };
-            scan_directory(
-                &scan_root,
-                &patterns,
-                &mut outcome.files,
-                &mut outcome.errors,
-            );
+            let mut outcome = ScanOutcome::default();
+            scan_directory(&scan_root, &patterns, &mut outcome, &progress);
             outcome
                 .files
                 .sort_by(|left, right| left.path.cmp(&right.path));
+            outcome.cancelled = progress.is_cancelled();
+            outcome.visited = progress.processed();
             let _ = sender.send(outcome);
         });
     }
@@ -300,58 +361,41 @@ impl AudioNdbApp {
             .cloned()
             .collect();
         if !files.is_empty() {
-            self.confirm_delete = Some(DeletePlan {
-                root,
-                files,
-                mode: self.mode,
-                patterns: self.file_patterns.clone(),
-                destination: Destination::Trash,
-            });
+            self.confirm_delete = Some(
+                DeletePlan {
+                    root,
+                    files,
+                    mode: self.mode,
+                    patterns: self.file_patterns.clone(),
+                    destination: Destination::Trash,
+                }
+                .into(),
+            );
         }
     }
 
     /// Supprime uniquement les fichiers du plan confirmé.
     fn start_delete(&mut self, plan: DeletePlan) {
         let (sender, receiver) = mpsc::channel();
-        self.delete_receiver = Some(receiver);
-        let DeletePlan {
-            root,
-            files,
-            mode,
-            patterns,
-            destination,
-        } = plan;
+        let progress = Arc::new(Progress::default());
+        self.delete_task = Some(FileTask {
+            receiver,
+            progress: Arc::clone(&progress),
+            total: plan.files.len(),
+        });
+        if plan.destination == Destination::Trash {
+            self.delete_summaries.clear();
+            self.scan_errors.clear();
+        }
         self.delete_plan = Some(DeletePlan {
-            root: root.clone(),
+            root: plan.root.clone(),
             files: Vec::new(),
-            mode,
-            patterns: patterns.clone(),
-            destination,
+            mode: plan.mode,
+            patterns: plan.patterns.clone(),
+            destination: plan.destination,
         });
         thread::spawn(move || {
-            let mut outcome = DeleteOutcome::default();
-            for file in files {
-                match delete_if_still_eligible(&file, &root, mode, &patterns, destination) {
-                    Ok(DeleteResult::Deleted) => outcome.deleted.push(file.path),
-                    Ok(DeleteResult::Skipped(reason)) => {
-                        outcome.skipped += 1;
-                        outcome
-                            .errors
-                            .push(format!("{} : {reason}", file.path.display()));
-                    }
-                    Ok(DeleteResult::TrashFailed(error)) => {
-                        outcome.errors.push(format!(
-                            "{} : mise à la corbeille impossible ({error})",
-                            file.path.display()
-                        ));
-                        outcome.unavailable.push(file);
-                    }
-                    Err(error) => outcome
-                        .errors
-                        .push(format!("{} : {error}", file.path.display())),
-                }
-            }
-            let _ = sender.send(outcome);
+            let _ = sender.send(plan.execute(&progress));
         });
     }
 
@@ -405,48 +449,67 @@ impl AudioNdbApp {
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let scan_result = self.scan_receiver.as_ref().map(Receiver::try_recv);
+        let scan_result = self.scan_task.as_ref().map(|task| task.receiver.try_recv());
         match scan_result {
             Some(Ok(outcome)) => {
-                self.scan_receiver = None;
+                self.scan_task = None;
                 self.files = outcome.files;
                 self.scan_errors = outcome.errors;
+                self.refresh_stats(SystemTime::now());
+                let state = if outcome.cancelled {
+                    "Analyse annulée"
+                } else {
+                    "Analyse terminée"
+                };
+                self.scan_summary = Some(format!(
+                    "{state} · {} entrée(s) parcourue(s) · {} fichier(s) trouvé(s)",
+                    outcome.visited,
+                    self.files.len(),
+                ));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.scan_receiver = None;
+                self.scan_task = None;
                 self.scan_errors
                     .push("L'analyse s'est interrompue de façon inattendue.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let delete_result = self.delete_receiver.as_ref().map(Receiver::try_recv);
+        let delete_result = self
+            .delete_task
+            .as_ref()
+            .map(|task| task.receiver.try_recv());
         match delete_result {
             Some(Ok(outcome)) => {
-                self.delete_receiver = None;
+                self.delete_task = None;
                 self.files
                     .retain(|file| !outcome.deleted.contains(&file.path));
+                self.refresh_stats(SystemTime::now());
                 if let Some(mut plan) = self.delete_plan.take() {
                     let action = match plan.destination {
                         Destination::Trash => "mis à la corbeille",
                         Destination::Permanent => "supprimé(s) définitivement",
                     };
                     let failed = outcome.errors.len() - outcome.skipped;
-                    self.delete_summary = Some(format!(
-                        "{} fichier(s) {action} · {} ignoré(s) · {failed} échec(s)",
-                        outcome.deleted.len(),
-                        outcome.skipped,
+                    let state = if outcome.cancelled {
+                        "Suppression annulée"
+                    } else {
+                        "Suppression terminée"
+                    };
+                    self.delete_summaries.push(format!(
+                        "{state} · {}/{} traité(s) · {} {action} · {} ignoré(s) · {failed} échec(s)",
+                        outcome.processed, outcome.total, outcome.deleted.len(), outcome.skipped,
                     ));
-                    if !outcome.unavailable.is_empty() {
+                    if !outcome.cancelled && !outcome.unavailable.is_empty() {
                         plan.files = outcome.unavailable;
                         plan.destination = Destination::Permanent;
-                        self.confirm_delete = Some(plan);
+                        self.confirm_delete = Some(plan.into());
                     }
                 }
-                self.scan_errors = outcome.errors;
+                self.scan_errors.extend(outcome.errors);
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.delete_receiver = None;
+                self.delete_task = None;
                 self.delete_plan = None;
                 self.scan_errors
                     .push("La suppression s'est interrompue de façon inattendue.".to_owned());

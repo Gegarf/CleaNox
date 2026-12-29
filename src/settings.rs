@@ -66,9 +66,37 @@ pub(crate) fn load_last_scanned_folder() -> io::Result<Option<String>> {
 }
 
 pub(crate) fn load_last_delete_mode() -> io::Result<Option<DeleteMode>> {
-    read_saved_value(&last_delete_mode_file()?)?
-        .map(|value| DeleteMode::from_setting_value(value.trim()))
-        .transpose()
+    load_delete_mode_from(&last_delete_mode_file()?)
+}
+
+fn load_delete_mode_from(file: &Path) -> io::Result<Option<DeleteMode>> {
+    let Some(value) = read_saved_value(file)? else {
+        return Ok(None);
+    };
+    let mode = DeleteMode::from_setting_value(value.trim())?;
+    if value.trim() == "60" {
+        write_saved_value(file, mode.setting_value())?;
+    }
+    Ok(Some(mode))
+}
+
+fn theme_file() -> io::Result<PathBuf> {
+    Ok(last_scanned_folder_file()?.with_file_name("theme.txt"))
+}
+
+pub(crate) fn load_dark_mode() -> io::Result<bool> {
+    match read_saved_value(&theme_file()?)?.as_deref().map(str::trim) {
+        None | Some("dark") => Ok(true),
+        Some("light") => Ok(false),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "thème enregistré invalide",
+        )),
+    }
+}
+
+pub(crate) fn save_dark_mode(dark: bool) -> io::Result<()> {
+    write_saved_value(&theme_file()?, if dark { "dark" } else { "light" })
 }
 
 pub(crate) fn load_file_patterns() -> io::Result<Option<Vec<String>>> {
@@ -166,6 +194,19 @@ mod tests {
         for pattern in ["", "*", "x/y", r"x\y", "x?.wmv", "x\ny", &"x".repeat(256)] {
             assert!(validate_file_pattern(pattern).is_err(), "{pattern}");
         }
+    }
+
+    #[test]
+    fn migrates_the_old_sixty_day_criterion() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("last-delete-mode.txt");
+        fs::write(&file, "60\r\n")?;
+        assert_eq!(
+            load_delete_mode_from(&file)?,
+            Some(DeleteMode::OlderThan(crate::delete::days(90)))
+        );
+        assert_eq!(fs::read_to_string(&file)?, "90");
+        Ok(())
     }
 
     #[test]

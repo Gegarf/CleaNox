@@ -1,3 +1,4 @@
+use crate::progress::Progress;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -48,31 +49,43 @@ pub(crate) fn is_link_or_reparse_point(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+#[derive(Default)]
 pub(crate) struct ScanOutcome {
     pub(crate) files: Vec<FileMatch>,
     pub(crate) errors: Vec<String>,
+    pub(crate) cancelled: bool,
+    pub(crate) visited: usize,
 }
 
 /// Parcourt récursivement un dossier et collecte les fichiers ciblés et les erreurs d'accès.
 pub(crate) fn scan_directory(
     directory: &Path,
     patterns: &[String],
-    files: &mut Vec<FileMatch>,
-    errors: &mut Vec<String>,
+    outcome: &mut ScanOutcome,
+    progress: &Progress,
 ) {
+    if progress.is_cancelled() {
+        return;
+    }
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) => {
-            errors.push(format!("'{}' : {error}", directory.display()));
+            outcome
+                .errors
+                .push(format!("'{}' : {error}", directory.display()));
             return;
         }
     };
 
     for entry in entries {
+        if progress.is_cancelled() {
+            break;
+        }
+        progress.advance();
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                errors.push(format!(
+                outcome.errors.push(format!(
                     "lecture d'une entrée dans '{}' : {error}",
                     directory.display()
                 ));
@@ -83,7 +96,9 @@ pub(crate) fn scan_directory(
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
-                errors.push(format!("métadonnées de '{}' : {error}", path.display()));
+                outcome
+                    .errors
+                    .push(format!("métadonnées de '{}' : {error}", path.display()));
                 continue;
             }
         };
@@ -92,16 +107,16 @@ pub(crate) fn scan_directory(
             continue;
         }
         if metadata.is_dir() {
-            scan_directory(&path, patterns, files, errors);
+            scan_directory(&path, patterns, outcome, progress);
         } else if metadata.is_file() && path_matches_patterns(&path, patterns) {
             match metadata.modified() {
-                Ok(modified) => files.push(FileMatch {
+                Ok(modified) => outcome.files.push(FileMatch {
                     path,
                     size: metadata.len(),
                     modified,
                     identity: FileIdentity::from_metadata(&metadata),
                 }),
-                Err(error) => errors.push(format!(
+                Err(error) => outcome.errors.push(format!(
                     "date de modification de '{}' : {error}",
                     path.display()
                 )),
