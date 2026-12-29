@@ -17,7 +17,12 @@ trash = { version = "=5.4.2", default-features = false, features = ["coinit_apar
 serde = { version = "1", features = ["derive"] }
 wgpu = { version = "24", default-features = false, features = ["dx12"] }
 
+[target.'cfg(windows)'.dependencies]
+sha2 = "0.10"
+tempfile = "3"
+
 [dev-dependencies]
+sha2 = "0.10"
 tempfile = "3"
 
 [build-dependencies]

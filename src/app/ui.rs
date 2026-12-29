@@ -22,6 +22,11 @@ impl eframe::App for AudioNdbApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        if self.update_download_receiver.is_some()
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         ctx.request_repaint_after(Duration::from_millis(100));
 
         let now = SystemTime::now();
@@ -683,7 +688,7 @@ impl eframe::App for AudioNdbApp {
                             ui.label(format!("La version {} est disponible.", update.version));
                             install_update = ui
                                 .add_enabled(
-                                    !downloading,
+                                    !self.is_busy(),
                                     action_button(
                                         if downloading {
                                             "Téléchargement…"

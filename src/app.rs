@@ -119,6 +119,7 @@ impl AudioNdbApp {
         self.scan_receiver.is_some()
             || self.delete_receiver.is_some()
             || self.confirm_delete.is_some()
+            || self.update_download_receiver.is_some()
     }
 
     fn eligible_count(&self) -> usize {
@@ -470,21 +471,17 @@ impl AudioNdbApp {
     }
 
     fn download_update(&mut self) {
-        if self.update_download_receiver.is_some() {
+        if self.is_busy() {
             return;
         }
-        let Some(download_url) = self
-            .available_update
-            .as_ref()
-            .map(|update| update.download_url.clone())
-        else {
+        let Some(update) = self.available_update.clone() else {
             return;
         };
         self.update_status = Some("Téléchargement de la mise à jour…".to_owned());
         let (sender, receiver) = mpsc::channel();
         self.update_download_receiver = Some(receiver);
         thread::spawn(move || {
-            let result = download_and_install_update(&download_url);
+            let result = download_and_install_update(&update);
             let _ = sender.send(result);
         });
     }

@@ -1,6 +1,6 @@
+#[cfg(any(windows, test))]
+use std::io;
 use std::time::Duration;
-#[cfg(windows)]
-use std::{fs, io};
 
 #[derive(serde::Deserialize)]
 struct GitHubRelease {
@@ -14,9 +14,11 @@ struct GitHubReleaseAsset {
     browser_download_url: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct AvailableUpdate {
     pub(crate) version: semver::Version,
-    pub(crate) download_url: String,
+    download_url: String,
+    checksum_url: String,
 }
 
 pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
@@ -31,92 +33,136 @@ pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> 
         .and_then(|response| response.json::<GitHubRelease>())
         .map_err(|error| error.to_string())?;
 
-    let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
-        .map_err(|error| format!("version publiée invalide : {error}"))?;
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .expect("la version définie dans Cargo.toml doit être valide");
+    release_update(release, &current)
+}
 
-    if latest <= current {
+fn release_update(
+    release: GitHubRelease,
+    current: &semver::Version,
+) -> Result<Option<AvailableUpdate>, String> {
+    let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|error| format!("version publiée invalide : {error}"))?;
+    if &latest <= current {
         return Ok(None);
     }
 
-    let download_url = release
-        .assets
-        .into_iter()
-        .find(|asset| asset.name == "CleaNox.exe")
-        .map(|asset| asset.browser_download_url)
-        .ok_or_else(|| "le fichier CleaNox.exe est absent de la dernière publication".to_owned())?;
+    let asset_url = |name| {
+        release
+            .assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .map(|asset| asset.browser_download_url.clone())
+            .ok_or_else(|| format!("le fichier {name} est absent de la dernière publication"))
+    };
     Ok(Some(AvailableUpdate {
         version: latest,
-        download_url,
+        download_url: asset_url("CleaNox.exe")?,
+        checksum_url: asset_url("CleaNox.exe.sha256")?,
     }))
 }
 
+#[cfg(any(windows, test))]
+fn parse_checksum(contents: &str) -> Result<&str, String> {
+    let checksum = contents.trim_start_matches('\u{feff}').trim();
+    if checksum.len() == 64 && checksum.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(checksum)
+    } else {
+        Err("le fichier d’empreinte SHA-256 est invalide".to_owned())
+    }
+}
+
+#[cfg(any(windows, test))]
+fn verify_checksum(mut file: impl io::Read, expected: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut hasher).map_err(|error| format!("lecture du fichier : {error}"))?;
+    if format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err("l’empreinte SHA-256 du fichier téléchargé ne correspond pas".to_owned())
+    }
+}
+
 #[cfg(windows)]
-pub(crate) fn download_and_install_update(url: &str) -> Result<(), String> {
-    use std::io::Read;
+pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<(), String> {
+    use std::fs;
+    use std::io::{Read, Seek, SeekFrom};
     use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
 
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let executable_name = executable
-        .file_name()
-        .ok_or_else(|| "nom de l’exécutable introuvable".to_owned())?
-        .to_string_lossy();
     let parent = executable
         .parent()
         .ok_or_else(|| "dossier de l’exécutable introuvable".to_owned())?;
-    let process_id = std::process::id();
-    let downloaded = parent.join(format!("{executable_name}.download-{process_id}"));
-    let updater = parent.join(format!("{executable_name}.update-{process_id}.ps1"));
+    let write_error = |error| {
+        format!(
+            "Impossible d’écrire dans « {} » : {error}. Placez CleaNox dans un dossier où vous avez le droit d’écrire, puis relancez-le.",
+            parent.display(),
+        )
+    };
+    let staging = tempfile::Builder::new()
+        .prefix("CleaNox-update-")
+        .tempdir_in(parent)
+        .map_err(write_error)?;
+    let downloaded = staging.path().join("CleaNox.new.exe");
+    let updater = staging.path().join("install-update.ps1");
+    let ready = staging.path().join("ready");
+    let mut file = fs::File::create_new(&downloaded).map_err(write_error)?;
 
-    let download_result = (|| {
-        let response = reqwest::blocking::Client::builder()
-            .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|error| error.to_string())?
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("CleaNox/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let fetch = |url: &str| {
+        client
             .get(url)
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|error| error.to_string())?;
-        let mut file = fs::File::create(&downloaded).map_err(|error| error.to_string())?;
-        let mut response = response;
-        io::copy(&mut response, &mut file).map_err(|error| error.to_string())?;
-        file.sync_all().map_err(|error| error.to_string())?;
-        drop(file);
-
-        let mut signature = [0; 2];
-        fs::File::open(&downloaded)
-            .and_then(|mut file| file.read_exact(&mut signature))
-            .map_err(|error| error.to_string())?;
-        if signature != *b"MZ" {
-            return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
-        }
-        Ok(())
-    })();
-    if let Err(error) = download_result {
-        let _ = fs::remove_file(&downloaded);
-        return Err(error);
+    };
+    let mut checksum_contents = String::new();
+    let checksum_bytes = fetch(&update.checksum_url)
+        .map_err(|error| format!("téléchargement de l’empreinte SHA-256 : {error}"))?
+        .take(1025)
+        .read_to_string(&mut checksum_contents)
+        .map_err(|error| format!("lecture de l’empreinte SHA-256 : {error}"))?;
+    if checksum_bytes > 1024 {
+        return Err("le fichier d’empreinte SHA-256 est trop grand".to_owned());
     }
+    let expected = parse_checksum(&checksum_contents)?;
 
-    let script = r#"
-param([int]$processId, [string]$downloadedPath, [string]$targetPath)
-$ErrorActionPreference = 'Stop'
-try {
-    Wait-Process -Id $processId -ErrorAction SilentlyContinue
-    Move-Item -LiteralPath $downloadedPath -Destination $targetPath -Force
-    Start-Process -FilePath $targetPath
-    Remove-Item -LiteralPath $PSCommandPath -Force
-} catch {
-    Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'CleaNox - mise à jour') | Out-Null
-}
-"#;
-    if let Err(error) = fs::write(&updater, script) {
-        let _ = fs::remove_file(&downloaded);
-        return Err(error.to_string());
+    let mut response = fetch(&update.download_url)
+        .map_err(|error| format!("téléchargement de CleaNox.exe : {error}"))?;
+    io::copy(&mut response, &mut file).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
+
+    let mut file = fs::File::open(&downloaded).map_err(|error| error.to_string())?;
+    verify_checksum(&mut file, expected)?;
+    let mut signature = [0; 2];
+    file.seek(SeekFrom::Start(0))
+        .and_then(|_| file.read_exact(&mut signature))
+        .map_err(|error| error.to_string())?;
+    if signature != *b"MZ" {
+        return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
     }
-    let spawn_result = std::process::Command::new("powershell.exe")
+    drop(file);
+
+    // Windows PowerShell 5.1 a besoin du BOM pour lire les messages UTF-8 du script.
+    fs::write(
+        &updater,
+        concat!("\u{feff}", include_str!("install-update.ps1")),
+    )
+    .map_err(write_error)?;
+    let powershell = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "dossier système Windows introuvable".to_owned())?
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut child = Command::new(powershell)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -127,20 +173,84 @@ try {
             "-File",
         ])
         .arg(&updater)
-        .arg(process_id.to_string())
-        .arg(&downloaded)
+        .arg(std::process::id().to_string())
         .arg(&executable)
+        .arg(expected)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .creation_flags(0x08000000)
-        .spawn();
-    if let Err(error) = spawn_result {
-        let _ = fs::remove_file(&downloaded);
-        let _ = fs::remove_file(&updater);
-        return Err(error.to_string());
+        .spawn()
+        .map_err(|error| format!("démarrage du programme d’installation : {error}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let startup = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let reason = fs::read_to_string(staging.path().join("startup-error.txt"))
+                    .unwrap_or_else(|_| format!("code de sortie : {status}"));
+                break Err(format!(
+                    "le programme d’installation n’a pas démarré : {reason}"
+                ));
+            }
+            Err(error) => {
+                break Err(format!(
+                    "surveillance du programme d’installation : {error}"
+                ));
+            }
+            Ok(None) => {}
+        }
+        if ready.is_file() {
+            break Ok(());
+        }
+        if Instant::now() >= deadline {
+            break Err(
+                "le programme d’installation n’a pas confirmé son démarrage à temps".to_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if startup.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    } else {
+        // Le script est responsable du dossier à partir du signal de démarrage.
+        let _ = staging.keep();
     }
-    Ok(())
+    startup
 }
 
 #[cfg(not(windows))]
-pub(crate) fn download_and_install_update(_url: &str) -> Result<(), String> {
+pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<(), String> {
+    let _ = (&update.download_url, &update.checksum_url);
     Err("l’installation automatique est disponible uniquement sous Windows".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_sha256_before_installing() -> Result<(), String> {
+        let expected =
+            parse_checksum("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD\r\n")?;
+        verify_checksum(&b"abc"[..], expected)?;
+        assert!(verify_checksum(&b"changed"[..], expected).is_err());
+        assert!(parse_checksum("").is_err());
+        assert!(parse_checksum("incorrect").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_a_release_without_checksum_asset() {
+        let release = GitHubRelease {
+            tag_name: "v2.0.0".to_owned(),
+            assets: vec![GitHubReleaseAsset {
+                name: "CleaNox.exe".to_owned(),
+                browser_download_url: "https://example.test/CleaNox.exe".to_owned(),
+            }],
+        };
+        let result = release_update(release, &semver::Version::new(1, 3, 0));
+        assert!(matches!(result, Err(error) if error.contains("CleaNox.exe.sha256")));
+    }
 }
