@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## 2.0.2
+
+- Résultats plus compacts, avec le dossier affiché sous le nom du fichier et sans en-tête redondant.
+- Fenêtres Options et À propos harmonisées avec la disposition de HoroDahDah, sans changement de couleurs.
+
 ## 2.0.1
 
 - Résultats virtualisés à hauteur fixe, avec noms de fichiers, sous-dossiers relatifs,

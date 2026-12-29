@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "cleanox"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "chrono",
  "eframe",

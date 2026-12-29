@@ -105,11 +105,7 @@ impl eframe::App for AudioNdbApp {
             }
         }
 
-        let window_margin = egui::Margin {
-            bottom: 8,
-            ..egui::Margin::same(16)
-        };
-        let window_content_height = (ctx.screen_rect().height() - 88.0).max(0.0);
+        let window_margin = egui::Margin::same(16);
 
         if self.options_open {
             let mut is_open = self.options_open;
@@ -117,7 +113,7 @@ impl eframe::App for AudioNdbApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
-                .default_width(380.0)
+                .default_width(360.0)
                 .open(&mut is_open)
                 .frame(
                     popup_frame(ctx, &colors, self.dark_mode)
@@ -125,10 +121,9 @@ impl eframe::App for AudioNdbApp {
                         .inner_margin(window_margin),
                 )
                 .show(ctx, |ui| {
-                    ui.set_min_width(348.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(window_content_height)
-                        .show(ui, |ui| self.show_file_options(ui, &colors));
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        self.show_file_options(ui, &colors);
+                    });
                 });
             self.options_open = is_open;
         }
@@ -142,82 +137,71 @@ impl eframe::App for AudioNdbApp {
                 .default_width(440.0)
                 .open(&mut is_open)
                 .frame(
-                    egui::Frame::new()
+                    popup_frame(ctx, &colors, self.dark_mode)
                         .fill(colors.background)
-                        .stroke(egui::Stroke::new(1.0_f32, colors.control))
-                        .corner_radius(egui::CornerRadius::same(12))
                         .inner_margin(window_margin),
                 )
                 .show(ctx, |ui| {
                     let mut install_update = false;
                     ui.set_min_width(380.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(window_content_height)
-                        .show(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                let (icon_rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(48.0, 48.0),
-                                    egui::Sense::hover(),
-                                );
-                                paint_about_icon(ui.painter(), icon_rect, colors.highlight);
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new("CleaNox")
-                                        .size(25.0)
-                                        .strong()
-                                        .color(colors.highlight),
-                                );
-                                ui.add_space(3.0);
-                                ui.label(
-                                    RichText::new("Repérez et supprimez les fichiers inutiles.")
-                                        .size(13.0)
-                                        .color(colors.muted),
-                                );
-                                ui.add_space(16.0);
-                                ui.separator();
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
-                                        .size(12.0)
-                                        .strong()
-                                        .color(colors.highlight),
-                                );
-                                ui.add_space(14.0);
-                                let downloading = self.update_download_receiver.is_some();
-                                if let Some(update) = &self.available_update {
-                                    ui.label(format!(
-                                        "La version {} est disponible.",
-                                        update.version
-                                    ));
-                                    install_update = ui
-                                        .add_enabled(
-                                            !self.is_busy(),
-                                            action_button(
-                                                if downloading {
-                                                    "Téléchargement…"
-                                                } else {
-                                                    "Installer la mise à jour"
-                                                },
-                                                colors.accent,
-                                                colors.accent_text,
-                                                250.0,
-                                            ),
-                                        )
-                                        .clicked();
-                                }
-                                if let Some(status) = &self.update_status {
-                                    ui.add_space(8.0);
-                                    ui.label(RichText::new(status).color(colors.muted));
-                                }
-                                ui.add_space(14.0);
-                                ui.separator();
-                                ui.add_space(6.0);
-                                ui.hyperlink_to(
-                                    "Découvrir le projet sur GitHub",
-                                    "https://github.com/Gegarf/CleaNox",
-                                );
-                            });
-                        });
+                    ui.vertical_centered(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                        paint_about_icon(ui.painter(), icon_rect, colors.highlight);
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("CleaNox")
+                                .size(25.0)
+                                .strong()
+                                .color(colors.highlight),
+                        );
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new("Repérez et supprimez les fichiers inutiles.")
+                                .size(13.0)
+                                .color(colors.muted),
+                        );
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
+                                .size(11.0)
+                                .strong()
+                                .color(colors.highlight),
+                        );
+                        ui.add_space(14.0);
+                        let downloading = self.update_download_receiver.is_some();
+                        if let Some(update) = &self.available_update {
+                            ui.label(format!("La version {} est disponible.", update.version));
+                            install_update = ui
+                                .add_enabled(
+                                    !self.is_busy(),
+                                    action_button(
+                                        if downloading {
+                                            "Téléchargement…"
+                                        } else {
+                                            "Installer la mise à jour"
+                                        },
+                                        colors.accent,
+                                        colors.accent_text,
+                                        250.0,
+                                    ),
+                                )
+                                .clicked();
+                        }
+                        if let Some(status) = &self.update_status {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(status).color(colors.muted));
+                        }
+                        ui.add_space(14.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.hyperlink_to(
+                            "Découvrir le projet sur GitHub",
+                            "https://github.com/Gegarf/CleaNox",
+                        );
+                    });
                     if install_update {
                         self.download_update();
                     }
@@ -337,6 +321,25 @@ fn action_button(label: &str, fill: Color32, text_color: Color32, width: f32) ->
         .min_size(egui::vec2(width, 38.0))
 }
 
+fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, colors: &ThemeColors) {
+    ui.label(RichText::new(title).size(22.0).strong().color(colors.text));
+    ui.add_space(3.0);
+    ui.label(RichText::new(subtitle).size(12.0).color(colors.muted));
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+}
+
+fn popup_section(ui: &mut egui::Ui, title: &str, colors: &ThemeColors) {
+    ui.label(
+        RichText::new(title)
+            .size(11.0)
+            .strong()
+            .color(colors.accent_label),
+    );
+    ui.add_space(8.0);
+}
+
 fn paint_about_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
     let center = rect.center();
     painter.circle_filled(center, 9.0, color.gamma_multiply(0.16));
@@ -397,21 +400,17 @@ fn paint_theme_icon(
     }
 }
 
-const FILE_ROW_HEIGHT: f32 = 40.0;
+const FILE_ROW_HEIGHT: f32 = 38.0;
 
 impl AudioNdbApp {
     fn show_file_options(&mut self, ui: &mut egui::Ui, colors: &ThemeColors) {
-        ui.label(
-            RichText::new("TYPES DE FICHIERS")
-                .size(12.0)
-                .strong()
-                .color(colors.accent_label),
+        popup_heading(
+            ui,
+            "Préférences",
+            "Ajoutez des noms ou motifs de fichiers à détecter.",
+            colors,
         );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("Ajoutez des noms ou motifs de fichiers à détecter.").color(colors.muted),
-        );
-        ui.add_space(12.0);
+        popup_section(ui, "TYPES DE FICHIERS", colors);
         let control_height = ui.spacing().interact_size.y;
         let action_width = 96.0;
         let action_space = action_width + ui.spacing().item_spacing.x;
@@ -887,23 +886,9 @@ impl AudioNdbApp {
         let frame = egui::Frame::new()
             .fill(colors.panel)
             .corner_radius(egui::CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(14));
+            .inner_margin(egui::Margin::symmetric(10, 8));
         frame.show(ui, |ui| {
             let top = ui.cursor().top();
-            ui.horizontal_wrapped(|ui| {
-                ui.heading(RichText::new("Résultats").size(17.0).strong());
-                if !self.files.is_empty() {
-                    let status = if self.scan_cancelled {
-                        " · Analyse annulée"
-                    } else {
-                        ""
-                    };
-                    ui.label(
-                        RichText::new(format!("{} fichiers{status}", self.files.len()))
-                            .color(colors.muted),
-                    );
-                }
-            });
             let file_list_width = ui.available_width();
 
             if self.files.is_empty() {
@@ -945,9 +930,9 @@ impl AudioNdbApp {
                 return;
             }
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             let (header, _) =
-                ui.allocate_exact_size(egui::vec2(file_list_width, 54.0), egui::Sense::hover());
+                ui.allocate_exact_size(egui::vec2(file_list_width, 40.0), egui::Sense::hover());
             ui.painter().rect_filled(header, 8, colors.table_header);
             let columns = FileColumns::new(header);
             for (rect, title, align) in [
@@ -963,7 +948,7 @@ impl AudioNdbApp {
                 );
             }
 
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 1.0;
             let list_height = height - frame.inner_margin.sum().y - (ui.cursor().top() - top);
             egui::ScrollArea::vertical()
                 .id_salt("fichiers")
@@ -1056,34 +1041,32 @@ fn file_table_row(
     let folder = root
         .and_then(|root| parent.strip_prefix(root).ok())
         .unwrap_or(parent);
-    let has_subfolder = !folder.as_os_str().is_empty();
+    let folder = if folder.as_os_str().is_empty() {
+        "Dossier analysé".into()
+    } else {
+        display_path(folder)
+    };
     let mut name_rect = columns.name;
-    if has_subfolder {
-        name_rect.min.y += 3.0;
-        name_rect.max.y = row.center().y + 1.0;
-    }
+    name_rect.min.y += 2.0;
+    name_rect.max.y = row.center().y + 1.0;
+    let mut folder_rect = columns.name;
+    folder_rect.min.y = name_rect.max.y;
+    folder_rect.max.y -= 2.0;
     table_label(
         ui,
         name_rect,
         RichText::new(name.to_string_lossy())
-            .size(15.0)
+            .size(14.0)
             .strong()
             .color(colors.text),
         egui::Align::Min,
     );
-    if has_subfolder {
-        let mut folder_rect = columns.name;
-        folder_rect.min.y = name_rect.max.y;
-        folder_rect.max.y -= 3.0;
-        table_label(
-            ui,
-            folder_rect,
-            RichText::new(display_path(folder))
-                .size(12.0)
-                .color(colors.muted),
-            egui::Align::Min,
-        );
-    }
+    table_label(
+        ui,
+        folder_rect,
+        RichText::new(folder).size(11.0).color(colors.muted),
+        egui::Align::Min,
+    );
     table_label(
         ui,
         columns.modified,
