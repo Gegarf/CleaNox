@@ -244,13 +244,13 @@ mod tests {
     #[test]
     fn rejects_a_release_without_checksum_asset() {
         let release = GitHubRelease {
-            tag_name: "v2.0.0".to_owned(),
+            tag_name: "v2.0.1".to_owned(),
             assets: vec![GitHubReleaseAsset {
                 name: "CleaNox.exe".to_owned(),
                 browser_download_url: "https://example.test/CleaNox.exe".to_owned(),
             }],
         };
-        let result = release_update(release, &semver::Version::new(1, 3, 0));
+        let result = release_update(release, &semver::Version::new(2, 0, 0));
         assert!(matches!(result, Err(error) if error.contains("CleaNox.exe.sha256")));
     }
 }

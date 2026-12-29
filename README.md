@@ -37,7 +37,7 @@ L’espace indiqué comme récupérable est libéré après vidage de la corbeil
 ## Mettre CleaNox à jour
 
 Sous Windows, ouvrez **À propos de** pour installer une version proposée par CleaNox. Les publications
-GitHub fournissent `CleaNox.exe` et `CleaNox.exe.sha256`. À partir de la version 1.3.0, l’application
+GitHub fournissent `CleaNox.exe` et `CleaNox.exe.sha256`. À partir de la version 2.0.0, l’application
 vérifie l’empreinte du téléchargement avant l’installation. Une empreinte absente ou incorrecte
 bloque l’installation. Si CleaNox ne peut pas écrire dans son dossier, placez l’exécutable dans un
 dossier où vous avez le droit d’écrire, puis relancez-le. Le programme d’installation conserve une

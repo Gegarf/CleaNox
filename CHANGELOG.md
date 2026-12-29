@@ -1,6 +1,6 @@
 # Journal des modifications
 
-## 1.3.0
+## 2.0.0
 
 - Suppression liée au dossier et aux motifs analysés. La liste confirmée est figée et chaque
   fichier est revalidé avant la suppression.
