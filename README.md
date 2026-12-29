@@ -11,9 +11,9 @@
 
 [Installation](#installation) · [Utilisation](#utilisation) · [Mises à jour](#mises-à-jour) · [Changelog](CHANGELOG.md)
 
-<img src="docs/cleanox-analyse.png" alt="CleaNox affiche les fichiers trouvés, le critère de 90 jours et l’espace récupérable." width="960">
+<img src="docs/cleanox-analyse.png" alt="CleaNox affiche les noms, sous-dossiers et tailles des fichiers, avec une pastille sur les fichiers à supprimer." width="960">
 
-<sub>Analyse d’un dossier de démonstration en thème sombre.</sub>
+<sub>Analyse de fichiers fictifs dans le dossier Archives, en thème sombre.</sub>
 
 </div>
 
@@ -30,8 +30,8 @@ Sous Windows x64, téléchargez **`CleaNox.exe`** depuis les [publications GitHu
 ## Utilisation
 
 1. Choisissez un dossier avec **Parcourir…**, ou saisissez son chemin.
-2. Cliquez sur **Analyser le dossier**. Les dates de modification s’affichent en heure locale.
-3. Choisissez un critère, puis cliquez sur **Supprimer**. Vérifiez le dossier, le nombre de fichiers, la taille et le critère dans la confirmation.
+2. Cliquez sur **Analyser le dossier**. Chaque résultat affiche le nom du fichier, son sous-dossier relatif et sa date de modification en heure locale. Survolez la ligne pour voir le chemin complet.
+3. Choisissez un critère. Une pastille avec un point d’exclamation signale les fichiers concernés. Cliquez sur **Supprimer**, puis vérifiez le dossier, le nombre de fichiers, la taille et le critère dans la confirmation.
 
 | Critère dans CleaNox | Fichiers concernés |
 | --- | --- |

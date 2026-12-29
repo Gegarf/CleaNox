@@ -6,9 +6,13 @@ pub(crate) struct ThemeColors {
     pub(crate) header: Color32,
     pub(crate) accent: Color32,
     pub(crate) highlight: Color32,
+    pub(crate) accent_label: Color32,
+    pub(crate) marker: Color32,
     pub(crate) muted: Color32,
     pub(crate) danger: Color32,
     pub(crate) control: Color32,
+    field: Color32,
+    focus: Color32,
     pub(crate) button_text: Color32,
     pub(crate) accent_text: Color32,
     pub(crate) text: Color32,
@@ -26,9 +30,13 @@ impl ThemeColors {
                 header: Color32::from_rgb(24, 40, 53),
                 accent: Color32::from_rgb(112, 175, 216),
                 highlight: Color32::from_rgb(255, 205, 91),
+                accent_label: Color32::from_rgb(112, 175, 216),
+                marker: Color32::from_rgb(255, 205, 91),
                 muted: Color32::from_rgb(157, 180, 195),
-                danger: Color32::from_rgb(220, 76, 80),
+                danger: Color32::from_rgb(185, 54, 64),
                 control: Color32::from_rgb(44, 69, 91),
+                field: Color32::from_rgb(20, 36, 49),
+                focus: Color32::from_rgb(139, 199, 237),
                 button_text: Color32::WHITE,
                 accent_text: Color32::from_rgb(14, 32, 45),
                 text: Color32::from_rgb(226, 237, 244),
@@ -43,9 +51,13 @@ impl ThemeColors {
                 header: Color32::from_rgb(234, 244, 249),
                 accent: Color32::from_rgb(112, 175, 216),
                 highlight: Color32::from_rgb(39, 111, 148),
+                accent_label: Color32::from_rgb(39, 111, 148),
+                marker: Color32::from_rgb(236, 177, 52),
                 muted: Color32::from_rgb(91, 107, 120),
                 danger: Color32::from_rgb(190, 48, 54),
                 control: Color32::from_rgb(226, 239, 246),
+                field: Color32::from_rgb(243, 248, 251),
+                focus: Color32::from_rgb(32, 92, 126),
                 button_text: Color32::from_rgb(31, 45, 57),
                 accent_text: Color32::from_rgb(16, 43, 58),
                 text: Color32::from_rgb(31, 45, 57),
@@ -88,16 +100,31 @@ pub(crate) fn apply_theme(ctx: &egui::Context, dark: bool) {
         spread: 2,
         color: Color32::from_black_alpha(if dark { 110 } else { 45 }),
     };
-    style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
-    style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
-    style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
-    style.visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
-    style.visuals.widgets.noninteractive.bg_fill = colors.panel;
-    style.visuals.widgets.inactive.bg_fill = colors.row;
-    style.visuals.widgets.hovered.bg_fill = colors.control;
-    style.visuals.widgets.active.bg_fill = colors.accent;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+    style.visuals.extreme_bg_color = colors.field;
+    style.visuals.faint_bg_color = colors.row;
+    style.visuals.hyperlink_color = colors.accent_label;
+    let widgets = &mut style.visuals.widgets;
+    for (widget, fill) in [
+        (&mut widgets.noninteractive, colors.panel),
+        (&mut widgets.inactive, colors.field),
+        (&mut widgets.hovered, colors.control),
+        (&mut widgets.active, colors.control),
+        (&mut widgets.open, colors.control),
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(8);
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.fg_stroke.color = colors.text;
+    }
+    widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    widgets.open.bg_stroke = egui::Stroke::NONE;
+    style.visuals.selection.stroke = egui::Stroke::new(1.5_f32, colors.focus);
     style.visuals.selection.bg_fill = if dark {
-        Color32::from_rgb(53, 100, 129)
+        Color32::from_rgb(41, 70, 91)
     } else {
         Color32::from_rgb(188, 222, 239)
     };

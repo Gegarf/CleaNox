@@ -1,16 +1,16 @@
 use super::{AudioNdbApp, DeleteMode, PatternAction, days, is_eligible};
 use crate::delete::{Destination, SECONDS_PER_DAY};
 use crate::path_display::display_path;
+use crate::scan::FileMatch;
 use crate::settings::{save_dark_mode, save_last_delete_mode};
 use crate::theme::{ThemeColors, apply_theme, popup_frame};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, Rect, RichText};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 impl eframe::App for AudioNdbApp {
     /// Dessine l'interface et traite les interactions de l'utilisateur.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        //       ctx.style_mut(|style| style.spacing.item_spacing.x = 22.0); //Taille entre les colonnes
-
         if !self.window_centered
             && let Some(command) = egui::ViewportCommand::center_on_screen(ctx)
         {
@@ -40,404 +40,18 @@ impl eframe::App for AudioNdbApp {
             .frame(
                 egui::Frame::new()
                     .fill(colors.background)
-                    .inner_margin(egui::Margin {
-                        left: 20,
-                        right: 20,
-                        top: 20,
-                        bottom: 20,
-                    }),
+                    .inner_margin(egui::Margin::symmetric(0, 20)),
             )
             .show(ctx, |ui| {
-                ui.vertical(|ui| {
-                    egui::Frame::new()
-                        .fill(colors.header)
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 3.0;
-                                    ui.label(
-                                        RichText::new("CleaNox")
-                                            .size(16.0)
-                                            .strong()
-                                            .color(colors.highlight),
-                                    );
-                                    ui.label(
-                                        RichText::new(
-                                            "Repère des médias volumineux comme les fichiers audio et vidéo puis vous aide à les supprimer.",
-                                        )
-                                        .color(colors.muted),
-                                    );
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let update_available = self.available_update.is_some();
-                                        let help_response = ui
-                                            .add(
-                                                egui::Button::new("")
-                                                .fill(if update_available {
-                                                    colors.highlight
-                                                } else {
-                                                    colors.control
-                                                })
-                                                .min_size(egui::vec2(38.0, 38.0)),
-                                            )
-                                            .on_hover_text("À propos de");
-                                        paint_about_icon(
-                                            ui.painter(),
-                                            help_response.rect,
-                                            if update_available {
-                                                colors.background
-                                            } else {
-                                                colors.text
-                                            },
-                                        );
-                                        if help_response.clicked() {
-                                            self.help_open = true;
-                                        }
-                                        let (icon, tooltip) = if self.dark_mode {
-                                            (true, "Passer en mode clair")
-                                        } else {
-                                            (false, "Passer en mode sombre")
-                                        };
-                                        let response = ui
-                                            .add(
-                                                egui::Button::new("")
-                                                    .fill(colors.control)
-                                                    .min_size(egui::vec2(38.0, 38.0)),
-                                            )
-                                            .on_hover_text(tooltip);
-                                        paint_theme_icon(
-                                            ui.painter(),
-                                            response.rect,
-                                            icon,
-                                            if icon {
-                                                colors.highlight
-                                            } else {
-                                                colors.accent
-                                            },
-                                            colors.control,
-                                        );
-                                        if response.clicked() {
-                                            self.dark_mode = !self.dark_mode;
-                                            apply_theme(ctx, self.dark_mode);
-                                            match save_dark_mode(self.dark_mode) {
-                                                Ok(()) => self.clear_settings_error("Impossible de charger le thème :"),
-                                                Err(error) => {
-                                                    self.settings_error = Some(format!(
-                                                        "Impossible d'enregistrer le thème : {error}"
-                                                    ));
-                                                }
-                                            }
-                                        }
-                                        let options_response = ui
-                                            .add(
-                                                egui::Button::new("")
-                                                    .fill(colors.control)
-                                                    .min_size(egui::vec2(38.0, 38.0)),
-                                            )
-                                            .on_hover_text("Options des fichiers");
-                                        paint_gear_icon(
-                                            ui.painter(),
-                                            options_response.rect,
-                                            colors.text,
-                                            colors.control,
-                                        );
-                                        if options_response.clicked() && !self.is_busy() {
-                                            self.options_open = true;
-                                        }
-                                    },
-                                );
-                            });
-                        });
-
-                    ui.add_space(14.0);
-                    egui::Frame::new()
-                        .fill(colors.panel)
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("DOSSIER À ANALYSER")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(colors.muted),
-                            );
-                            ui.add_space(7.0);
-                            ui.horizontal(|ui| {
-                                let width = (ui.available_width()
-                                    - 124.0
-                                    - ui.spacing().item_spacing.x)
-                                    .max(180.0);
-                                let can_edit_folder = self.scan_task.is_none()
-                                    && self.delete_task.is_none();
-                                let response = ui.add_sized(
-                                    [width, 36.0],
-                                    egui::TextEdit::singleline(&mut self.folder)
-                                        .interactive(can_edit_folder)
-                                        .hint_text("Sélectionnez un dossier…")
-                                        .vertical_align(egui::Align::Center),
-                                );
-                                if response.changed() {
-                                    self.invalidate_results();
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !self.is_busy(),
-                                        action_button(
-                                            "Parcourir…",
-                                            colors.control,
-                                            colors.button_text,
-                                            124.0,
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    self.choose_folder();
-                                }
-                            });
-                            ui.add_space(10.0);
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        !self.is_busy(),
-                                        action_button(
-                                            "Analyser le dossier",
-                                            colors.accent,
-                                            colors.accent_text,
-                                            180.0,
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    self.start_scan();
-                                }
-                                ui.add_space(8.0);
-                                ui.label(RichText::new("Supprimer :").color(colors.muted));
-                                let previous_mode = self.mode;
-                                egui::ComboBox::from_id_salt("delete_mode")
-                                    .selected_text(self.mode.label())
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.mode,
-                                            DeleteMode::OlderThan(days(180)),
-                                            "Plus de 6 mois",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.mode,
-                                            DeleteMode::OlderThan(days(90)),
-                                            "Plus de 3 mois",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.mode,
-                                            DeleteMode::OlderThan(days(30)),
-                                            "Plus d'un mois",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.mode,
-                                            DeleteMode::All,
-                                            "Tous les fichiers",
-                                        );
-                                    });
-                                if self.mode != previous_mode {
-                                    self.refresh_stats(SystemTime::now());
-                                    match save_last_delete_mode(self.mode) {
-                                        Ok(()) => {
-                                            self.clear_settings_error(
-                                                "Impossible d'enregistrer le dernier critère :",
-                                            );
-                                        }
-                                        Err(error) => {
-                                            self.settings_error = Some(format!(
-                                                "Impossible d'enregistrer le dernier critère : {error}"
-                                            ));
-                                        }
-                                    }
-                                }
-                                let eligible_count = self.stats.eligible_count;
-                                if ui
-                                    .add_enabled(
-                                        !self.is_busy() && eligible_count > 0,
-                                        action_button(
-                                            &format!("Supprimer ({eligible_count})"),
-                                            colors.danger,
-                                            colors.button_text,
-                                            150.0,
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    self.confirm_deletion();
-                                }
-                            });
-                            if let Some(task) = &self.scan_task {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(format!(
-                                        "Analyse · {} entrée(s) parcourue(s)",
-                                        task.progress.processed(),
-                                    ));
-                                    cancel_task_button(ui, &task.progress);
-                                });
-                            }
-                            if let Some(task) = &self.delete_task {
-                                ui.horizontal(|ui| {
-                                    let processed = task.progress.processed();
-                                    ui.add(
-                                        egui::ProgressBar::new(processed as f32 / task.total as f32)
-                                            .text(format!("Suppression · {processed}/{}", task.total))
-                                            .desired_width(245.0),
-                                    );
-                                    cancel_task_button(ui, &task.progress);
-                                });
-                            }
-                        });
-
-                    ui.add_space(14.0);
-                    ui.columns(3, |columns| {
-                        stat_card(
-                            &mut columns[0],
-                            "FICHIERS TROUVÉS",
-                            self.files.len().to_string(),
-                            "correspondances dans l'arborescence",
-                            colors.accent,
-                            &colors,
-                        );
-                        stat_card(
-                            &mut columns[1],
-                            "À SUPPRIMER",
-                            self.stats.eligible_count.to_string(),
-                            self.mode.label(),
-                            colors.highlight,
-                            &colors,
-                        );
-                        stat_card(
-                            &mut columns[2],
-                            "ESPACE OCCUPÉ",
-                            format_size(self.stats.total_size),
-                            &format!(
-                                "{} récupérables après vidage de la corbeille",
-                                format_size(self.stats.eligible_size),
-                            ),
-                            colors.accent,
-                            &colors,
-                        );
+                let page_height = ui.available_height();
+                egui::ScrollArea::vertical()
+                    .id_salt("page")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(20, 0))
+                            .show(ui, |ui| self.show_page(ui, &colors, now, page_height));
                     });
-
-                    ui.add_space(14.0);
-                    let summaries = self.delete_summaries.len() + usize::from(self.scan_summary.is_some());
-                    let results_height = (ui.available_height() - 96.0 - 24.0 * summaries as f32).max(80.0);
-                    egui::Frame::new()
-                        .fill(colors.panel)
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(14))
-                        .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.heading(RichText::new("Résultats").size(17.0).strong());
-                                ui.label(
-                                    RichText::new(format!("{} élément(s)", self.files.len()))
-                                        .color(colors.muted),
-                                );
-                            });
-                            ui.add_space(8.0);
-                            egui::Frame::new()
-                                .fill(colors.table_header)
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::symmetric(10, 8))
-                                .show(ui, |ui| {
-                                    file_table_header(ui, &colors);
-                                });
-                            const FILE_ROW_HEIGHT: f32 = 32.0;
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .max_height(results_height)
-                                .show_rows(ui, FILE_ROW_HEIGHT, self.files.len().max(1), |ui, rows| {
-                                    if self.files.is_empty() {
-                                        ui.label(
-                                            RichText::new(if self.scan_task.is_some() {
-                                                "Analyse en cours…"
-                                            } else {
-                                                "Aucun résultat à afficher, lancez une analyse."
-                                            })
-                                            .color(colors.muted),
-                                        );
-                                    } else {
-                                        for index in rows {
-                                            let file = &self.files[index];
-                                            let old = is_eligible(file.modified, self.mode, now);
-                                            egui::Frame::new()
-                                                .fill(if index % 2 == 0 { colors.row } else { colors.panel })
-                                                .inner_margin(egui::Margin::symmetric(10, 7))
-                                                .show(ui, |ui| {
-                                                    ui.spacing_mut().interact_size.y = 18.0;
-                                                    ui.horizontal(|ui| {
-                                                        let path = display_path(&file.path).into_owned();
-                                                        let path_width = (
-                                                            ui.available_width() - 265.0 - 2.0 * ui.spacing().item_spacing.x
-                                                        ).max(0.0);
-                                                        ui.add_sized(
-                                                            [path_width, 18.0],
-                                                            egui::Label::new(RichText::new(&path).color(colors.text))
-                                                                .truncate(),
-                                                        ).on_hover_text(path);
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(egui::Align::Center),
-                                                            |ui| {
-                                                                ui.add_sized(
-                                                                    [110.0, 18.0],
-                                                                    egui::Label::new(
-                                                                        RichText::new(format_size(file.size))
-                                                                            .color(colors.muted),
-                                                                    ),
-                                                                );
-                                                                ui.add_sized(
-                                                                    [155.0, 18.0],
-                                                                    egui::Label::new(
-                                                                        RichText::new(format_time(file.modified))
-                                                                            .color(if old { colors.muted } else { colors.text }),
-                                                                    ),
-                                                                );
-                                                            },
-                                                        );
-                                                    });
-                                                });
-                                        }
-                                    }
-                                });
-                        });
-
-                    if let Some(error) = &self.settings_error {
-                        ui.label(
-                            RichText::new(error)
-                                .small()
-                                .color(colors.error),
-                        );
-                    }
-                    if let Some(summary) = &self.scan_summary {
-                        ui.label(summary);
-                    }
-                    for summary in &self.delete_summaries {
-                        ui.label(summary);
-                    }
-                    if !self.scan_errors.is_empty() {
-                        egui::CollapsingHeader::new(format!(
-                            "Détails des erreurs ({})",
-                            self.scan_errors.len()
-                        ))
-                        .show(ui, |ui| {
-                            for error in &self.scan_errors {
-                                ui.label(
-                                    RichText::new(error)
-                                        .small()
-                                        .color(colors.error),
-                                );
-                            }
-                        });
-                    }
-                });
             });
 
         if let Some(confirmation) = &self.confirm_delete {
@@ -446,52 +60,37 @@ impl eframe::App for AudioNdbApp {
             let response = egui::Modal::new(egui::Id::new("confirmation_suppression"))
                 .frame(popup_frame(ctx, &colors, self.dark_mode))
                 .show(ctx, |ui| {
-                    ui.set_width(440.0);
-                    ui.heading(RichText::new(if permanent {
-                        "Confirmer la suppression définitive"
-                    } else {
-                        "Confirmer la mise à la corbeille"
-                    }).color(colors.danger));
-                    ui.label(format!("Dossier : {}", display_path(&plan.root)));
-                    ui.label(format!(
-                        "{} fichier(s) · {}",
-                        plan.files.len(),
-                        format_size(confirmation.total_size),
-                    ));
-                    ui.label(format!("Critère : {}", plan.mode.description()));
-                    for warning in &confirmation.warnings {
-                        ui.label(RichText::new(*warning).strong().color(colors.error));
-                    }
-                    if permanent {
-                        ui.label(RichText::new(
-                            "La corbeille est indisponible pour ces fichiers. Leur suppression définitive est irréversible."
-                        ).strong().color(colors.error));
-                        ui.label(RichText::new("Fichiers concernés").strong());
-                        egui::ScrollArea::vertical().max_height(140.0).show_rows(
-                            ui, 18.0, plan.files.len(), |ui, rows| {
-                                for index in rows {
-                                    let file = &plan.files[index];
-                                    let reason = confirmation.permanent_reasons[index];
-                                    let path = display_path(&file.path);
-                                    let name = file.path.file_name()
-                                        .map_or_else(|| path.clone(), |name| name.to_string_lossy());
-                                    ui.add(egui::Label::new(format!("{reason} · {name}")).truncate())
-                                        .on_hover_text(format!("{path}\n{reason}"));
-                                }
-                            },
-                        );
-                    }
+                    ui.set_width(440.0_f32.min(ctx.screen_rect().width() - 48.0));
+                    egui::ScrollArea::vertical()
+                        .max_height((ctx.screen_rect().height() - 136.0).max(100.0))
+                        .show(ui, |ui| {
+                            delete_confirmation_details(ui, confirmation, &colors);
+                        });
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let cancel = ui.add(action_button(
-                            "Annuler", colors.control, colors.button_text, 120.0,
-                        )).clicked();
-                        let confirm = ui.add(action_button(
-                            if permanent { "Supprimer définitivement" } else { "Mettre à la corbeille" },
-                            colors.danger, colors.button_text, 210.0,
-                        )).clicked();
+                    ui.horizontal_wrapped(|ui| {
+                        let cancel = ui
+                            .add(action_button(
+                                "Annuler",
+                                colors.control,
+                                colors.button_text,
+                                120.0,
+                            ))
+                            .clicked();
+                        let confirm = ui
+                            .add(action_button(
+                                if permanent {
+                                    "Supprimer définitivement"
+                                } else {
+                                    "Mettre à la corbeille"
+                                },
+                                colors.danger,
+                                Color32::WHITE,
+                                210.0,
+                            ))
+                            .clicked();
                         (cancel, confirm)
-                    }).inner
+                    })
+                    .inner
                 });
             let (cancel, confirm) = response.inner;
             if confirm {
@@ -509,6 +108,7 @@ impl eframe::App for AudioNdbApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
+                .vscroll(true)
                 .default_width(380.0)
                 .default_height(300.0)
                 .open(&mut is_open)
@@ -517,9 +117,9 @@ impl eframe::App for AudioNdbApp {
                     ui.set_min_width(348.0);
                     ui.label(
                         RichText::new("TYPES DE FICHIERS")
-                            .size(11.0)
+                            .size(12.0)
                             .strong()
-                            .color(colors.accent),
+                            .color(colors.accent_label),
                     );
                     ui.add_space(4.0);
                     ui.label(
@@ -536,7 +136,10 @@ impl eframe::App for AudioNdbApp {
                         ui.add_sized(
                             [add_input_width, control_height],
                             egui::TextEdit::singleline(&mut self.new_pattern)
-                                .hint_text("ex: pneumotachographe.ndf")
+                                .hint_text(
+                                    RichText::new("Ex. : pneumotachographe.ndf")
+                                        .color(colors.muted),
+                                )
                                 .vertical_align(egui::Align::Center),
                         );
                         if ui
@@ -680,13 +283,11 @@ impl eframe::App for AudioNdbApp {
                     }
                     if let Some((message, is_error)) = &self.options_message {
                         ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(message).color(if *is_error {
-                                colors.error
-                            } else {
-                                colors.muted
-                            }));
-                        });
+                        ui.label(RichText::new(message).color(if *is_error {
+                            colors.error
+                        } else {
+                            colors.muted
+                        }));
                     }
                 });
             self.options_open = is_open;
@@ -705,69 +306,81 @@ impl eframe::App for AudioNdbApp {
                         .fill(colors.background)
                         .stroke(egui::Stroke::new(1.0_f32, colors.control))
                         .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(16)),
+                        .inner_margin(egui::Margin {
+                            bottom: 8,
+                            ..egui::Margin::same(16)
+                        }),
                 )
                 .show(ctx, |ui| {
                     let mut install_update = false;
                     ui.set_min_width(380.0);
-                    ui.vertical_centered(|ui| {
-                        let (icon_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
-                        paint_about_icon(ui.painter(), icon_rect, colors.highlight);
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new("CleaNox")
-                                .size(25.0)
-                                .strong()
-                                .color(colors.highlight),
-                        );
-                        ui.add_space(3.0);
-                        ui.label(
-                            RichText::new("Repérez et supprimez les fichiers inutiles.")
-                                .size(13.0)
-                                .color(colors.muted),
-                        );
-                        ui.add_space(16.0);
-                        ui.separator();
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
-                                .size(11.0)
-                                .strong()
-                                .color(colors.highlight),
-                        );
-                        ui.add_space(14.0);
-                        let downloading = self.update_download_receiver.is_some();
-                        if let Some(update) = &self.available_update {
-                            ui.label(format!("La version {} est disponible.", update.version));
-                            install_update = ui
-                                .add_enabled(
-                                    !self.is_busy(),
-                                    action_button(
-                                        if downloading {
-                                            "Téléchargement…"
-                                        } else {
-                                            "Installer la mise à jour"
-                                        },
-                                        colors.accent,
-                                        colors.accent_text,
-                                        250.0,
-                                    ),
-                                )
-                                .clicked();
-                        }
-                        if let Some(status) = &self.update_status {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(status).color(colors.muted));
-                        }
-                        ui.add_space(14.0);
-                        ui.separator();
-                        ui.add_space(6.0);
-                        ui.hyperlink_to(
-                            "Découvrir le projet sur GitHub",
-                            "https://github.com/Gegarf/CleaNox",
-                        );
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(ctx.screen_rect().height() - 80.0)
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(48.0, 48.0),
+                                    egui::Sense::hover(),
+                                );
+                                paint_about_icon(ui.painter(), icon_rect, colors.highlight);
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new("CleaNox")
+                                        .size(25.0)
+                                        .strong()
+                                        .color(colors.highlight),
+                                );
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new("Repérez et supprimez les fichiers inutiles.")
+                                        .size(13.0)
+                                        .color(colors.muted),
+                                );
+                                ui.add_space(16.0);
+                                ui.separator();
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(colors.highlight),
+                                );
+                                ui.add_space(14.0);
+                                let downloading = self.update_download_receiver.is_some();
+                                if let Some(update) = &self.available_update {
+                                    ui.label(format!(
+                                        "La version {} est disponible.",
+                                        update.version
+                                    ));
+                                    install_update = ui
+                                        .add_enabled(
+                                            !self.is_busy(),
+                                            action_button(
+                                                if downloading {
+                                                    "Téléchargement…"
+                                                } else {
+                                                    "Installer la mise à jour"
+                                                },
+                                                colors.accent,
+                                                colors.accent_text,
+                                                250.0,
+                                            ),
+                                        )
+                                        .clicked();
+                                }
+                                if let Some(status) = &self.update_status {
+                                    ui.add_space(8.0);
+                                    ui.label(RichText::new(status).color(colors.muted));
+                                }
+                                ui.add_space(14.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                ui.hyperlink_to(
+                                    "Découvrir le projet sur GitHub",
+                                    "https://github.com/Gegarf/CleaNox",
+                                );
+                            });
+                        });
                     if install_update {
                         self.download_update();
                     }
@@ -788,6 +401,57 @@ impl eframe::App for AudioNdbApp {
             // Le passage d’un seuil d’âge justifie un réveil ponctuel.
             ctx.request_repaint_after(next.duration_since(SystemTime::now()).unwrap_or_default());
         }
+    }
+}
+
+fn delete_confirmation_details(
+    ui: &mut egui::Ui,
+    confirmation: &super::DeleteConfirmation,
+    colors: &ThemeColors,
+) {
+    let plan = &confirmation.plan;
+    let permanent = plan.destination == Destination::Permanent;
+    ui.heading(
+        RichText::new(if permanent {
+            "Confirmer la suppression définitive"
+        } else {
+            "Confirmer la mise à la corbeille"
+        })
+        .color(colors.error),
+    );
+    ui.label(format!("Dossier : {}", display_path(&plan.root)));
+    ui.label(format!(
+        "{} fichiers · {}",
+        plan.files.len(),
+        format_size(confirmation.total_size),
+    ));
+    ui.label(format!("Critère : {}", plan.mode.description()));
+    for warning in &confirmation.warnings {
+        ui.label(RichText::new(*warning).strong().color(colors.error));
+    }
+    if permanent {
+        ui.label(RichText::new(
+            "La corbeille est indisponible pour ces fichiers. Leur suppression définitive est irréversible."
+        ).strong().color(colors.error));
+        ui.label(RichText::new("Fichiers concernés").strong());
+        egui::ScrollArea::vertical().max_height(140.0).show_rows(
+            ui,
+            18.0,
+            plan.files.len(),
+            |ui, rows| {
+                for index in rows {
+                    let file = &plan.files[index];
+                    let reason = confirmation.permanent_reasons[index];
+                    let path = display_path(&file.path);
+                    let name = file
+                        .path
+                        .file_name()
+                        .map_or_else(|| path.clone(), |name| name.to_string_lossy());
+                    ui.add(egui::Label::new(format!("{reason} · {name}")).truncate())
+                        .on_hover_text(format!("{path}\n{reason}"));
+                }
+            },
+        );
     }
 }
 
@@ -819,11 +483,14 @@ fn stat_card(
         .corner_radius(egui::CornerRadius::same(12))
         .inner_margin(egui::Margin::same(15))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.set_min_height(94.0);
-            ui.label(RichText::new(title).size(10.0).strong().color(colors.muted));
+            ui.label(RichText::new(title).size(12.0).strong().color(colors.muted));
             ui.add_space(4.0);
             ui.label(RichText::new(value).size(23.0).strong().color(accent));
-            ui.label(RichText::new(note).small().color(colors.muted));
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.label(RichText::new(note).small().color(colors.muted));
+            });
         });
 }
 
@@ -893,35 +560,564 @@ fn paint_theme_icon(
     }
 }
 
-fn file_table_header(ui: &mut egui::Ui, colors: &ThemeColors) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("CHEMIN")
-                .size(10.0)
-                .strong()
-                .color(colors.muted),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_sized(
-                [110.0, 18.0],
-                egui::Label::new(
-                    RichText::new("TAILLE")
-                        .size(10.0)
+const FILE_ROW_HEIGHT: f32 = 40.0;
+
+impl AudioNdbApp {
+    fn show_page(
+        &mut self,
+        ui: &mut egui::Ui,
+        colors: &ThemeColors,
+        now: SystemTime,
+        page_height: f32,
+    ) {
+        let page_top = ui.cursor().top();
+        self.show_header(ui, colors);
+        ui.add_space(14.0);
+        self.show_scan_controls(ui, colors);
+        ui.add_space(14.0);
+        self.show_stats(ui, colors);
+        ui.add_space(14.0);
+        let footer_height = if self.scan_summary.is_some() {
+            28.0
+        } else {
+            0.0
+        };
+        let results_height =
+            (page_height - (ui.cursor().top() - page_top) - footer_height).max(212.0);
+        self.show_results(ui, colors, now, results_height);
+
+        if let Some(error) = &self.settings_error {
+            ui.label(RichText::new(error).small().color(colors.error));
+        }
+        if let Some(summary) = &self.scan_summary {
+            ui.label(summary);
+        }
+        for summary in &self.delete_summaries {
+            ui.label(summary);
+        }
+        if !self.scan_errors.is_empty() {
+            egui::CollapsingHeader::new(format!(
+                "Détails des erreurs ({})",
+                self.scan_errors.len()
+            ))
+            .show(ui, |ui| {
+                for error in &self.scan_errors {
+                    ui.label(RichText::new(error).small().color(colors.error));
+                }
+            });
+        }
+    }
+
+    fn show_header(&mut self, ui: &mut egui::Ui, colors: &ThemeColors) {
+        egui::Frame::new()
+            .fill(colors.header)
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 38.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let update_available = self.available_update.is_some();
+                        let help_response = ui
+                            .add(
+                                egui::Button::new("")
+                                    .fill(if update_available {
+                                        colors.highlight
+                                    } else {
+                                        colors.control
+                                    })
+                                    .min_size(egui::vec2(38.0, 38.0)),
+                            )
+                            .on_hover_text("À propos de");
+                        paint_about_icon(
+                            ui.painter(),
+                            help_response.rect,
+                            if update_available {
+                                colors.background
+                            } else {
+                                colors.text
+                            },
+                        );
+                        if help_response.clicked() {
+                            self.help_open = true;
+                        }
+                        let (icon, tooltip) = if self.dark_mode {
+                            (true, "Passer en mode clair")
+                        } else {
+                            (false, "Passer en mode sombre")
+                        };
+                        let response = ui
+                            .add(
+                                egui::Button::new("")
+                                    .fill(colors.control)
+                                    .min_size(egui::vec2(38.0, 38.0)),
+                            )
+                            .on_hover_text(tooltip);
+                        paint_theme_icon(
+                            ui.painter(),
+                            response.rect,
+                            icon,
+                            if icon {
+                                colors.highlight
+                            } else {
+                                colors.accent
+                            },
+                            colors.control,
+                        );
+                        if response.clicked() {
+                            self.dark_mode = !self.dark_mode;
+                            apply_theme(ui.ctx(), self.dark_mode);
+                            match save_dark_mode(self.dark_mode) {
+                                Ok(()) => {
+                                    self.clear_settings_error("Impossible de charger le thème :")
+                                }
+                                Err(error) => {
+                                    self.settings_error = Some(format!(
+                                        "Impossible d'enregistrer le thème : {error}"
+                                    ));
+                                }
+                            }
+                        }
+                        let options_response = ui
+                            .add(
+                                egui::Button::new("")
+                                    .fill(colors.control)
+                                    .min_size(egui::vec2(38.0, 38.0)),
+                            )
+                            .on_hover_text("Options des fichiers");
+                        paint_gear_icon(
+                            ui.painter(),
+                            options_response.rect,
+                            colors.text,
+                            colors.control,
+                        );
+                        if options_response.clicked() && !self.is_busy() {
+                            self.options_open = true;
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.label(
+                                RichText::new("CleaNox")
+                                    .size(16.0)
+                                    .strong()
+                                    .color(colors.highlight),
+                            );
+                            ui.label(
+                                RichText::new("Repère des médias volumineux comme les fichiers audio et vidéo puis vous aide à les supprimer.")
+                                    .color(colors.muted),
+                            );
+                        });
+                    },
+                );
+            });
+    }
+
+    fn show_scan_controls(&mut self, ui: &mut egui::Ui, colors: &ThemeColors) {
+        egui::Frame::new()
+            .fill(colors.panel)
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("DOSSIER À ANALYSER")
+                        .size(12.0)
                         .strong()
                         .color(colors.muted),
-                ),
+                );
+                ui.add_space(7.0);
+                ui.horizontal(|ui| {
+                    let width =
+                        (ui.available_width() - 124.0 - ui.spacing().item_spacing.x).max(0.0);
+                    let can_edit_folder = self.scan_task.is_none() && self.delete_task.is_none();
+                    let response = ui.add_sized(
+                        [width, ui.spacing().interact_size.y],
+                        egui::TextEdit::singleline(&mut self.folder)
+                            .interactive(can_edit_folder)
+                            .hint_text(
+                                RichText::new("Sélectionnez un dossier…").color(colors.muted),
+                            )
+                            .vertical_align(egui::Align::Center),
+                    );
+                    if response.changed() {
+                        self.invalidate_results();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.is_busy(),
+                            action_button("Parcourir…", colors.control, colors.button_text, 124.0),
+                        )
+                        .clicked()
+                    {
+                        self.choose_folder();
+                    }
+                });
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.is_busy(),
+                            action_button(
+                                "Analyser le dossier",
+                                colors.accent,
+                                colors.accent_text,
+                                180.0,
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.start_scan();
+                    }
+                    ui.label(RichText::new("Critère").color(colors.muted));
+                    let previous_mode = self.mode;
+                    egui::ComboBox::from_id_salt("delete_mode")
+                        .width(118.0)
+                        .selected_text(self.mode.label())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.mode,
+                                DeleteMode::OlderThan(days(180)),
+                                "Plus de 6 mois",
+                            );
+                            ui.selectable_value(
+                                &mut self.mode,
+                                DeleteMode::OlderThan(days(90)),
+                                "Plus de 3 mois",
+                            );
+                            ui.selectable_value(
+                                &mut self.mode,
+                                DeleteMode::OlderThan(days(30)),
+                                "Plus d'un mois",
+                            );
+                            ui.selectable_value(
+                                &mut self.mode,
+                                DeleteMode::All,
+                                "Tous les fichiers",
+                            );
+                        });
+                    if self.mode != previous_mode {
+                        self.refresh_stats(SystemTime::now());
+                        match save_last_delete_mode(self.mode) {
+                            Ok(()) => {
+                                self.clear_settings_error(
+                                    "Impossible d'enregistrer le dernier critère :",
+                                );
+                            }
+                            Err(error) => {
+                                self.settings_error = Some(format!(
+                                    "Impossible d'enregistrer le dernier critère : {error}"
+                                ));
+                            }
+                        }
+                    }
+                    let eligible_count = self.stats.eligible_count;
+                    if ui
+                        .add_enabled(
+                            !self.is_busy() && eligible_count > 0,
+                            action_button(
+                                &format!("Supprimer ({eligible_count})"),
+                                colors.danger,
+                                Color32::WHITE,
+                                150.0,
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.confirm_deletion();
+                    }
+                });
+                if let Some(task) = &self.scan_task {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spinner();
+                        ui.label(format!(
+                            "Analyse · {} fichiers examinés",
+                            task.progress.processed(),
+                        ));
+                        cancel_task_button(ui, &task.progress);
+                    });
+                }
+                if let Some(task) = &self.delete_task {
+                    ui.horizontal_wrapped(|ui| {
+                        let processed = task.progress.processed();
+                        ui.add(
+                            egui::ProgressBar::new(processed as f32 / task.total as f32)
+                                .text(format!("Suppression · {processed}/{}", task.total))
+                                .desired_width(245.0),
+                        );
+                        cancel_task_button(ui, &task.progress);
+                    });
+                }
+            });
+    }
+
+    fn show_stats(&self, ui: &mut egui::Ui, colors: &ThemeColors) {
+        ui.columns(3, |columns| {
+            stat_card(
+                &mut columns[0],
+                "FICHIERS TROUVÉS",
+                self.files.len().to_string(),
+                "Dans le dossier analysé",
+                colors.accent_label,
+                colors,
             );
-            ui.add_sized(
-                [155.0, 18.0],
-                egui::Label::new(
-                    RichText::new("MODIFIÉ")
-                        .size(10.0)
-                        .strong()
-                        .color(colors.muted),
-                ),
+            stat_card(
+                &mut columns[1],
+                "À SUPPRIMER",
+                self.stats.eligible_count.to_string(),
+                self.mode.label(),
+                colors.highlight,
+                colors,
+            );
+            stat_card(
+                &mut columns[2],
+                "ESPACE OCCUPÉ",
+                format_size(self.stats.total_size),
+                &format!("{} récupérables", format_size(self.stats.eligible_size)),
+                colors.accent_label,
+                colors,
             );
         });
-    });
+    }
+
+    fn show_results(&self, ui: &mut egui::Ui, colors: &ThemeColors, now: SystemTime, height: f32) {
+        let frame = egui::Frame::new()
+            .fill(colors.panel)
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::same(14));
+        frame.show(ui, |ui| {
+            let top = ui.cursor().top();
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(RichText::new("Résultats").size(17.0).strong());
+                if !self.files.is_empty() {
+                    let status = if self.scan_cancelled {
+                        " · Analyse annulée"
+                    } else {
+                        ""
+                    };
+                    ui.label(
+                        RichText::new(format!("{} fichiers{status}", self.files.len()))
+                            .color(colors.muted),
+                    );
+                }
+            });
+            let file_list_width = ui.available_width();
+
+            if self.files.is_empty() {
+                let message = if self.scan_task.is_some() {
+                    "Analyse en cours"
+                } else if self.scan_cancelled {
+                    "Analyse annulée"
+                } else if self.scanned_root.is_none() {
+                    "Choisissez un dossier pour commencer"
+                } else if self.scan_summary.is_none() {
+                    "Analyse interrompue"
+                } else if !self.delete_summaries.is_empty() {
+                    "Aucun fichier restant"
+                } else {
+                    "Aucun fichier trouvé"
+                };
+                let remaining = height - frame.inner_margin.sum().y - (ui.cursor().top() - top);
+                let (body, _) = ui.allocate_exact_size(
+                    egui::vec2(file_list_width, remaining.max(54.0)),
+                    egui::Sense::hover(),
+                );
+                let awaiting_folder = self.scanned_root.is_none();
+                let content = Rect::from_center_size(
+                    body.center(),
+                    egui::vec2(body.width(), if awaiting_folder { 52.0 } else { 18.0 }),
+                );
+                let mut empty = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(content)
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                );
+                empty.spacing_mut().item_spacing.y = 4.0;
+                if awaiting_folder {
+                    let (rect, _) =
+                        empty.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::hover());
+                    paint_folder_icon(empty.painter(), rect, colors.highlight);
+                }
+                empty.label(RichText::new(message).color(colors.muted));
+                return;
+            }
+
+            ui.add_space(8.0);
+            let (header, _) =
+                ui.allocate_exact_size(egui::vec2(file_list_width, 54.0), egui::Sense::hover());
+            ui.painter().rect_filled(header, 8, colors.table_header);
+            let columns = FileColumns::new(header);
+            for (rect, title, align) in [
+                (columns.name, "Fichier", egui::Align::Min),
+                (columns.modified, "Modifié", egui::Align::Min),
+                (columns.size, "Taille", egui::Align::Max),
+            ] {
+                table_label(
+                    ui,
+                    rect,
+                    RichText::new(title).size(12.0).strong().color(colors.muted),
+                    align,
+                );
+            }
+
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let list_height = height - frame.inner_margin.sum().y - (ui.cursor().top() - top);
+            egui::ScrollArea::vertical()
+                .id_salt("fichiers")
+                .auto_shrink([false, false])
+                .max_height(list_height.max(FILE_ROW_HEIGHT * 2.0))
+                .show_rows(ui, FILE_ROW_HEIGHT, self.files.len(), |ui, rows| {
+                    for index in rows {
+                        let file = &self.files[index];
+                        let eligible = is_eligible(file.modified, self.mode, now);
+                        let (row, response) = ui.allocate_exact_size(
+                            egui::vec2(file_list_width, FILE_ROW_HEIGHT),
+                            egui::Sense::hover(),
+                        );
+                        if index % 2 == 0 {
+                            ui.painter().rect_filled(row, 0, colors.row);
+                        }
+                        file_table_row(
+                            ui,
+                            row,
+                            file,
+                            self.scanned_root.as_deref(),
+                            eligible,
+                            colors,
+                        );
+
+                        response.on_hover_ui(|ui| {
+                            ui.set_max_width(ui.spacing().tooltip_width);
+                            if eligible {
+                                ui.label(
+                                    RichText::new("À supprimer selon le critère choisi")
+                                        .color(colors.highlight),
+                                );
+                            }
+                            ui.label(display_path(&file.path));
+                        });
+                    }
+                });
+        });
+    }
+}
+
+struct FileColumns {
+    name: Rect,
+    modified: Rect,
+    size: Rect,
+}
+
+impl FileColumns {
+    fn new(row: Rect) -> Self {
+        // La marge droite réserve la place de la barre de défilement dans l'en-tête et les lignes.
+        let mut size = row;
+        size.max.x -= 18.0;
+        size.min.x = size.max.x - 100.0;
+        let mut modified = row;
+        modified.max.x = size.min.x - 12.0;
+        modified.min.x = modified.max.x - 136.0;
+        let mut name = row;
+        name.min.x += 32.0;
+        name.max.x = modified.min.x - 12.0;
+        Self {
+            name,
+            modified,
+            size,
+        }
+    }
+}
+
+fn table_label(ui: &mut egui::Ui, rect: Rect, text: RichText, align: egui::Align) {
+    // Le sous-UI place le texte sans modifier la hauteur allouée par show_rows.
+    let layout = match align {
+        egui::Align::Max => egui::Layout::right_to_left(egui::Align::Center),
+        _ => egui::Layout::left_to_right(egui::Align::Center),
+    };
+    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    cell.set_clip_rect(ui.clip_rect().intersect(rect));
+    cell.add(egui::Label::new(text).truncate().selectable(false));
+}
+
+fn file_table_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    file: &FileMatch,
+    root: Option<&Path>,
+    eligible: bool,
+    colors: &ThemeColors,
+) {
+    let columns = FileColumns::new(row);
+    let name = file.path.file_name().unwrap_or(file.path.as_os_str());
+    let parent = file.path.parent().unwrap_or(&file.path);
+    let folder = root
+        .and_then(|root| parent.strip_prefix(root).ok())
+        .unwrap_or(parent);
+    let folder = if folder.as_os_str().is_empty() {
+        "Dossier analysé".into()
+    } else {
+        display_path(folder)
+    };
+    let mut name_rect = columns.name;
+    name_rect.min.y += 3.0;
+    name_rect.max.y = row.center().y + 1.0;
+    let mut folder_rect = columns.name;
+    folder_rect.min.y = name_rect.max.y;
+    folder_rect.max.y -= 3.0;
+    table_label(
+        ui,
+        name_rect,
+        RichText::new(name.to_string_lossy())
+            .size(15.0)
+            .strong()
+            .color(colors.text),
+        egui::Align::Min,
+    );
+    table_label(
+        ui,
+        folder_rect,
+        RichText::new(folder).size(12.0).color(colors.muted),
+        egui::Align::Min,
+    );
+    table_label(
+        ui,
+        columns.modified,
+        RichText::new(format_time(file.modified)).color(colors.text),
+        egui::Align::Min,
+    );
+    table_label(
+        ui,
+        columns.size,
+        RichText::new(format_size(file.size)).color(colors.text),
+        egui::Align::Max,
+    );
+
+    if eligible {
+        let center = egui::pos2(row.left() + 16.0, row.center().y);
+        ui.painter().circle_filled(center, 8.0, colors.marker);
+        ui.painter().line_segment(
+            [center - egui::vec2(0.0, 4.0), center + egui::vec2(0.0, 0.7)],
+            egui::Stroke::new(1.8_f32, colors.accent_text),
+        );
+        ui.painter()
+            .circle_filled(center + egui::vec2(0.0, 3.5), 1.0, colors.accent_text);
+    }
+}
+
+fn paint_folder_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let points = [
+        (2.0, 6.0),
+        (13.0, 6.0),
+        (17.0, 10.0),
+        (32.0, 10.0),
+        (32.0, 26.0),
+        (2.0, 26.0),
+    ]
+    .map(|(x, y)| rect.min + egui::vec2(x, y));
+    painter.add(egui::Shape::closed_line(
+        points.to_vec(),
+        egui::Stroke::new(1.6_f32, color),
+    ));
 }
 
 fn format_size(bytes: u64) -> String {

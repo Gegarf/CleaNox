@@ -18,7 +18,8 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([900.0, 760.0])
-            .with_min_inner_size([900.0, 760.0])
+            .with_clamp_size_to_monitor_size(true)
+            .with_min_inner_size([800.0, 600.0])
             .with_title("CleaNox"),
         ..Default::default()
     };

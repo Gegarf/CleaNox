@@ -1,5 +1,17 @@
 # Journal des modifications
 
+## À venir
+
+- Résultats virtualisés à hauteur fixe, avec noms de fichiers, sous-dossiers relatifs,
+  chemins complets en infobulle et colonnes de date et de taille alignées.
+- Pastille avec point d’exclamation et infobulle sur les fichiers concernés par le critère
+  de suppression. Les dates conservent le même contraste sur toutes les lignes.
+- Champs, menus et libellés harmonisés dans les thèmes clair et sombre.
+- Fenêtre minimale de 800 × 600 et défilement de la page lorsque la place manque.
+  La carte d’espace affiche la taille récupérable.
+- États distincts avant la première analyse, pendant l’analyse, après une annulation
+  et quand aucun fichier ne correspond.
+
 ## 2.0.0
 
 - Détection des fichiers dédupliqués et OneDrive à partir de leurs métadonnées. Les liens

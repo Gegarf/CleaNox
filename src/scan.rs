@@ -61,7 +61,7 @@ pub(crate) struct ScanOutcome {
     pub(crate) files: Vec<FileMatch>,
     pub(crate) errors: Vec<String>,
     pub(crate) cancelled: bool,
-    pub(crate) visited: usize,
+    pub(crate) files_scanned: usize,
 }
 
 /// Parcourt récursivement un dossier et collecte les fichiers ciblés et les erreurs d'accès.
@@ -99,7 +99,6 @@ pub(crate) fn scan_directory(
         if progress.is_cancelled() {
             break;
         }
-        progress.advance();
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -129,7 +128,11 @@ pub(crate) fn scan_directory(
         }
         if metadata.is_dir() {
             scan_directory(&path, patterns, outcome, progress);
-        } else if metadata.is_file() && path_matches_patterns(&path, patterns) {
+        } else if metadata.is_file() {
+            progress.advance();
+            if !path_matches_patterns(&path, patterns) {
+                continue;
+            }
             match metadata.modified() {
                 Ok(modified) => outcome.files.push(FileMatch {
                     path,

@@ -112,6 +112,7 @@ pub(crate) struct AudioNdbApp {
     mode: DeleteMode,
     scan_task: Option<FileTask<ScanOutcome>>,
     scan_summary: Option<String>,
+    scan_cancelled: bool,
     delete_task: Option<FileTask<DeleteOutcome>>,
     scanned_root: Option<PathBuf>,
     confirm_delete: Option<DeleteConfirmation>,
@@ -180,6 +181,7 @@ impl Default for AudioNdbApp {
             mode,
             scan_task: None,
             scan_summary: None,
+            scan_cancelled: false,
             delete_task: None,
             scanned_root: None,
             confirm_delete: None,
@@ -214,6 +216,7 @@ impl AudioNdbApp {
         self.confirm_delete = None;
         self.delete_summaries.clear();
         self.scan_summary = None;
+        self.scan_cancelled = false;
         self.stats = FileStats::default();
     }
 
@@ -361,7 +364,7 @@ impl AudioNdbApp {
                 .files
                 .sort_by(|left, right| left.path.cmp(&right.path));
             outcome.cancelled = progress.is_cancelled();
-            outcome.visited = progress.processed();
+            outcome.files_scanned = progress.processed();
             let _ = sender.send(outcome);
         });
     }
@@ -480,14 +483,15 @@ impl AudioNdbApp {
                 self.files = outcome.files;
                 self.scan_errors = outcome.errors;
                 self.refresh_stats(SystemTime::now());
+                self.scan_cancelled = outcome.cancelled;
                 let state = if outcome.cancelled {
                     "Analyse annulée"
                 } else {
                     "Analyse terminée"
                 };
                 self.scan_summary = Some(format!(
-                    "{state} · {} entrée(s) parcourue(s) · {} fichier(s) trouvé(s)",
-                    outcome.visited,
+                    "{state} · {} fichiers examinés · {} fichiers trouvés",
+                    outcome.files_scanned,
                     self.files.len(),
                 ));
             }
@@ -512,7 +516,7 @@ impl AudioNdbApp {
                 if let Some(plan) = self.delete_plan.take() {
                     let action = match plan.destination {
                         Destination::Trash => "mis à la corbeille",
-                        Destination::Permanent => "supprimé(s) définitivement",
+                        Destination::Permanent => "supprimés définitivement",
                     };
                     let failed = outcome.errors.len() - outcome.skipped;
                     let state = if outcome.cancelled {
@@ -521,8 +525,11 @@ impl AudioNdbApp {
                         "Suppression terminée"
                     };
                     self.delete_summaries.push(format!(
-                        "{state} · {}/{} traité(s) · {} {action} · {} ignoré(s) · {failed} échec(s)",
-                        outcome.processed, outcome.total, outcome.deleted.len(), outcome.skipped,
+                        "{state} · {}/{} traités · {} {action} · {} ignorés · {failed} échecs",
+                        outcome.processed,
+                        outcome.total,
+                        outcome.deleted.len(),
+                        outcome.skipped,
                     ));
                     if !outcome.cancelled && !outcome.unavailable.is_empty() {
                         self.confirm_delete =
