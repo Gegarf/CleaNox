@@ -82,11 +82,10 @@ try {
         try {
             Invoke-WithRetry {
                 if ([IO.File]::Exists($targetPath)) {
-                    if ((Get-FileHash -LiteralPath $targetPath -Algorithm SHA256).Hash -eq $originalHash) {
-                        return
+                    if ((Get-FileHash -LiteralPath $targetPath -Algorithm SHA256).Hash -ne $originalHash) {
+                        [IO.File]::Copy($backup, $restore, $true)
+                        [IO.File]::Replace($restore, $targetPath, $failed)
                     }
-                    [IO.File]::Copy($backup, $restore, $true)
-                    [IO.File]::Replace($restore, $targetPath, $failed)
                 } else {
                     [IO.File]::Copy($backup, $restore, $true)
                     [IO.File]::Move($restore, $targetPath)

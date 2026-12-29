@@ -20,6 +20,72 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::SystemTime;
 
+const FOLDER_LOAD_ERROR: &str = "Impossible de charger le dernier dossier :";
+const FOLDER_SAVE_ERROR: &str = "Impossible d'enregistrer le dernier dossier :";
+const FOLDER_OPEN_ERROR: &str = "Impossible d'ouvrir le dossier :";
+const FOLDER_INVALID_ERROR: &str = "Le chemin «";
+const MODE_LOAD_ERROR: &str = "Impossible de charger le dernier critère :";
+const MODE_SAVE_ERROR: &str = "Impossible d'enregistrer le dernier critère :";
+const THEME_LOAD_ERROR: &str = "Impossible de charger le thème :";
+const THEME_SAVE_ERROR: &str = "Impossible d'enregistrer le thème :";
+const PATTERNS_LOAD_ERROR: &str = "Impossible de charger les types de fichiers :";
+
+fn load_setting<T>(
+    errors: &mut Vec<String>,
+    prefix: &str,
+    load: impl FnOnce() -> std::io::Result<Option<T>>,
+    default: impl FnOnce() -> T,
+) -> T {
+    match load() {
+        Ok(Some(value)) => value,
+        Ok(None) => default(),
+        Err(error) => {
+            errors.push(format!("{prefix} {error}"));
+            default()
+        }
+    }
+}
+
+fn update_settings_error(current: &mut Option<String>, prefix: &str, message: Option<String>) {
+    let mut errors: Vec<String> = current
+        .take()
+        .unwrap_or_default()
+        .lines()
+        .filter(|error| !error.starts_with(prefix))
+        .map(str::to_owned)
+        .collect();
+    if let Some(message) = message {
+        errors.push(message);
+    }
+    *current = (!errors.is_empty()).then(|| errors.join("\n"));
+}
+
+fn validate_pattern_input(
+    patterns: &[String],
+    input: &str,
+    exclude_index: Option<usize>,
+) -> Result<String, String> {
+    let pattern = input.trim().to_owned();
+    validate_file_pattern(&pattern).map_err(|error| error.to_string())?;
+    if patterns.iter().enumerate().any(|(index, existing)| {
+        Some(index) != exclude_index && existing.eq_ignore_ascii_case(&pattern)
+    }) {
+        return Err("Ce motif existe déjà.".to_owned());
+    }
+    Ok(pattern)
+}
+
+fn poll_task<T, R>(
+    task: &mut Option<T>,
+    try_recv: impl FnOnce(&T) -> Result<R, TryRecvError>,
+) -> Option<Result<R, TryRecvError>> {
+    let result = try_recv(task.as_ref()?);
+    if !matches!(&result, Err(TryRecvError::Empty)) {
+        *task = None;
+    }
+    Some(result)
+}
+
 enum PatternAction {
     Save,
     Cancel,
@@ -125,38 +191,26 @@ pub(crate) struct AudioNdbApp {
 impl Default for AudioNdbApp {
     fn default() -> Self {
         let mut settings_errors = Vec::new();
-        let folder = match load_last_scanned_folder() {
-            Ok(Some(folder)) => folder,
-            Ok(None) => default_folder().to_string_lossy().into_owned(),
-            Err(error) => {
-                settings_errors.push(format!(
-                    "Impossible de charger le dernier dossier : {error}"
-                ));
-                default_folder().to_string_lossy().into_owned()
-            }
-        };
-        let mode = match load_last_delete_mode() {
-            Ok(Some(mode)) => mode,
-            Ok(None) => DeleteMode::OlderThan(days(90)),
-            Err(error) => {
-                settings_errors.push(format!(
-                    "Impossible de charger le dernier critère : {error}"
-                ));
-                DeleteMode::OlderThan(days(90))
-            }
-        };
-        let file_patterns = match load_file_patterns() {
-            Ok(Some(patterns)) => patterns,
-            Ok(None) => default_file_patterns(),
-            Err(error) => {
-                settings_errors.push(format!(
-                    "Impossible de charger les types de fichiers : {error}"
-                ));
-                default_file_patterns()
-            }
-        };
+        let folder = load_setting(
+            &mut settings_errors,
+            FOLDER_LOAD_ERROR,
+            load_last_scanned_folder,
+            || default_folder().to_string_lossy().into_owned(),
+        );
+        let mode = load_setting(
+            &mut settings_errors,
+            MODE_LOAD_ERROR,
+            load_last_delete_mode,
+            || DeleteMode::OlderThan(days(90)),
+        );
+        let file_patterns = load_setting(
+            &mut settings_errors,
+            PATTERNS_LOAD_ERROR,
+            load_file_patterns,
+            default_file_patterns,
+        );
         let dark_mode = load_dark_mode().unwrap_or_else(|error| {
-            settings_errors.push(format!("Impossible de charger le thème : {error}"));
+            settings_errors.push(format!("{THEME_LOAD_ERROR} {error}"));
             true
         });
         let settings_error = (!settings_errors.is_empty()).then(|| settings_errors.join("\n"));
@@ -221,19 +275,13 @@ impl AudioNdbApp {
     }
 
     fn add_file_pattern(&mut self) {
-        let pattern = self.new_pattern.trim().to_owned();
-        if let Err(error) = validate_file_pattern(&pattern) {
-            self.options_message = Some((error.to_string(), true));
-            return;
-        }
-        if self
-            .file_patterns
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&pattern))
-        {
-            self.options_message = Some(("Ce motif existe déjà.".to_owned(), true));
-            return;
-        }
+        let pattern = match validate_pattern_input(&self.file_patterns, &self.new_pattern, None) {
+            Ok(pattern) => pattern,
+            Err(message) => {
+                self.options_message = Some((message, true));
+                return;
+            }
+        };
 
         let mut patterns = self.file_patterns.clone();
         patterns.push(pattern);
@@ -246,22 +294,14 @@ impl AudioNdbApp {
         let Some(index) = self.editing_pattern else {
             return;
         };
-        let pattern = self.pattern_draft.trim().to_owned();
-        if let Err(error) = validate_file_pattern(&pattern) {
-            self.options_message = Some((error.to_string(), true));
-            return;
-        }
-        if self
-            .file_patterns
-            .iter()
-            .enumerate()
-            .any(|(other_index, existing)| {
-                other_index != index && existing.eq_ignore_ascii_case(&pattern)
-            })
-        {
-            self.options_message = Some(("Ce motif existe déjà.".to_owned(), true));
-            return;
-        }
+        let pattern =
+            match validate_pattern_input(&self.file_patterns, &self.pattern_draft, Some(index)) {
+                Ok(pattern) => pattern,
+                Err(message) => {
+                    self.options_message = Some((message, true));
+                    return;
+                }
+            };
 
         let mut patterns = self.file_patterns.clone();
         patterns[index] = pattern;
@@ -296,7 +336,7 @@ impl AudioNdbApp {
             Ok(()) => {
                 self.file_patterns = patterns;
                 self.invalidate_results();
-                self.clear_settings_error("Impossible de charger les types de fichiers :");
+                self.clear_settings_error(PATTERNS_LOAD_ERROR);
                 self.options_message = Some((
                     "Motifs enregistrés. Relancez l’analyse pour actualiser les résultats."
                         .to_owned(),
@@ -315,15 +355,11 @@ impl AudioNdbApp {
     }
 
     fn clear_settings_error(&mut self, prefix: &str) {
-        let Some(settings_error) = &self.settings_error else {
-            return;
-        };
-        let remaining_errors: Vec<String> = settings_error
-            .lines()
-            .filter(|error| !error.starts_with(prefix))
-            .map(str::to_owned)
-            .collect();
-        self.settings_error = (!remaining_errors.is_empty()).then(|| remaining_errors.join("\n"));
+        update_settings_error(&mut self.settings_error, prefix, None);
+    }
+
+    fn set_settings_error(&mut self, prefix: &str, message: String) {
+        update_settings_error(&mut self.settings_error, prefix, Some(message));
     }
 
     /// Vérifie le dossier choisi puis lance son analyse en arrière-plan.
@@ -332,21 +368,32 @@ impl AudioNdbApp {
         let scan_root = match canonical_scan_root(&root) {
             Ok(path) if path.is_dir() => path,
             Ok(_) => {
-                self.settings_error = Some(format!(
-                    "Le chemin « {} » n'est pas un dossier.",
-                    display_path(&root)
-                ));
+                self.set_settings_error(
+                    FOLDER_INVALID_ERROR,
+                    format!(
+                        "Le chemin « {} » n'est pas un dossier.",
+                        display_path(&root)
+                    ),
+                );
                 return;
             }
             Err(error) => {
-                self.settings_error = Some(format!("Impossible d'ouvrir le dossier : {error}"));
+                self.set_settings_error(FOLDER_OPEN_ERROR, format!("{FOLDER_OPEN_ERROR} {error}"));
                 return;
             }
         };
 
-        self.settings_error = save_last_scanned_folder(&root)
-            .err()
-            .map(|error| format!("Impossible d'enregistrer le dernier dossier : {error}"));
+        self.clear_settings_error(FOLDER_INVALID_ERROR);
+        self.clear_settings_error(FOLDER_OPEN_ERROR);
+        match save_last_scanned_folder(&root) {
+            Ok(()) => {
+                self.clear_settings_error(FOLDER_LOAD_ERROR);
+                self.clear_settings_error(FOLDER_SAVE_ERROR);
+            }
+            Err(error) => {
+                self.set_settings_error(FOLDER_SAVE_ERROR, format!("{FOLDER_SAVE_ERROR} {error}"))
+            }
+        }
         self.invalidate_results();
         self.scanned_root = Some(scan_root.clone());
         let (sender, receiver) = mpsc::channel();
@@ -421,65 +468,53 @@ impl AudioNdbApp {
 
     /// Récupère les résultats des tâches de fond et met à jour l'état affiché.
     fn poll_workers(&mut self) {
-        let update_result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
+        let update_result = poll_task(&mut self.update_check_receiver, Receiver::try_recv);
         match update_result {
             Some(Ok(Ok(ReleaseAvailability::Available(update)))) => {
-                self.update_check_receiver = None;
                 self.available_update = Some(update);
                 self.update_status = None;
             }
             Some(Ok(Ok(ReleaseAvailability::UpToDate))) => {
-                self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some("CleaNox est à jour.".to_owned());
             }
             Some(Ok(Ok(ReleaseAvailability::Pending(version)))) => {
-                self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some(format!(
                     "Mise à jour pas encore disponible. Les fichiers de la version {version} sont en cours de publication."
                 ));
             }
             Some(Ok(Err(error))) => {
-                self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some(format!("Vérification impossible : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some("La vérification des mises à jour a échoué.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let download_result = self
-            .update_download_receiver
-            .as_ref()
-            .map(Receiver::try_recv);
+        let download_result = poll_task(&mut self.update_download_receiver, Receiver::try_recv);
         match download_result {
             Some(Ok(Ok(()))) => {
-                self.update_download_receiver = None;
                 self.update_status =
                     Some("Mise à jour téléchargée. Redémarrage pour l’installer…".to_owned());
                 self.update_should_exit = true;
             }
             Some(Ok(Err(error))) => {
-                self.update_download_receiver = None;
                 self.update_status = Some(format!("Échec de la mise à jour : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.update_download_receiver = None;
                 self.update_status =
                     Some("Le téléchargement de la mise à jour a échoué.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let scan_result = self.scan_task.as_ref().map(|task| task.receiver.try_recv());
+        let scan_result = poll_task(&mut self.scan_task, |task| task.receiver.try_recv());
         match scan_result {
             Some(Ok(outcome)) => {
-                self.scan_task = None;
                 self.files = outcome.files;
                 self.scan_errors = outcome.errors;
                 self.refresh_stats(SystemTime::now());
@@ -496,20 +531,15 @@ impl AudioNdbApp {
                 ));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.scan_task = None;
                 self.scan_errors
                     .push("L'analyse s'est interrompue de façon inattendue.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let delete_result = self
-            .delete_task
-            .as_ref()
-            .map(|task| task.receiver.try_recv());
+        let delete_result = poll_task(&mut self.delete_task, |task| task.receiver.try_recv());
         match delete_result {
             Some(Ok(outcome)) => {
-                self.delete_task = None;
                 self.files
                     .retain(|file| !outcome.deleted.contains(&file.path));
                 self.refresh_stats(SystemTime::now());
@@ -539,7 +569,6 @@ impl AudioNdbApp {
                 self.scan_errors.extend(outcome.errors);
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.delete_task = None;
                 self.delete_plan = None;
                 self.scan_errors
                     .push("La suppression s'est interrompue de façon inattendue.".to_owned());
@@ -593,5 +622,75 @@ impl AudioNdbApp {
                 self.invalidate_results();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_errors_are_updated_independently() {
+        let mut errors = Some(format!(
+            "{FOLDER_LOAD_ERROR} dossier\n{THEME_LOAD_ERROR} thème"
+        ));
+        update_settings_error(
+            &mut errors,
+            FOLDER_LOAD_ERROR,
+            Some(format!("{FOLDER_SAVE_ERROR} écriture")),
+        );
+        assert_eq!(
+            errors,
+            Some(format!(
+                "{THEME_LOAD_ERROR} thème\n{FOLDER_SAVE_ERROR} écriture"
+            ))
+        );
+
+        update_settings_error(&mut errors, THEME_LOAD_ERROR, None);
+        assert_eq!(errors, Some(format!("{FOLDER_SAVE_ERROR} écriture")));
+        update_settings_error(&mut errors, FOLDER_SAVE_ERROR, None);
+        assert_eq!(errors, None);
+    }
+
+    #[test]
+    fn pattern_validation_handles_duplicates_and_current_edit() {
+        let patterns = vec!["*.wmv".to_owned(), "audio.ndf".to_owned()];
+        assert_eq!(
+            validate_pattern_input(&patterns, " *.wmv ", Some(0)).unwrap(),
+            "*.wmv"
+        );
+        assert!(validate_pattern_input(&patterns, "*.wmv", None).is_err());
+        assert!(validate_pattern_input(&patterns, "audio.ndf", Some(0)).is_err());
+        assert_eq!(
+            validate_pattern_input(&patterns, " video.mp4 ", None).unwrap(),
+            "video.mp4"
+        );
+    }
+
+    #[test]
+    fn poll_task_keeps_pending_and_drops_finished_tasks() {
+        let (sender, receiver) = mpsc::channel();
+        let mut task = Some(receiver);
+        assert!(matches!(
+            poll_task(&mut task, |receiver| receiver.try_recv()),
+            Some(Err(TryRecvError::Empty))
+        ));
+        assert!(task.is_some());
+
+        sender.send(42).unwrap();
+        assert!(matches!(
+            poll_task(&mut task, |receiver| receiver.try_recv()),
+            Some(Ok(42))
+        ));
+        assert!(task.is_none());
+
+        let (sender, receiver) = mpsc::channel::<()>();
+        drop(sender);
+        let mut task = Some(receiver);
+        assert!(matches!(
+            poll_task(&mut task, |receiver| receiver.try_recv()),
+            Some(Err(TryRecvError::Disconnected))
+        ));
+        assert!(task.is_none());
     }
 }

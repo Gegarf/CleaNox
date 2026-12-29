@@ -1,4 +1,7 @@
-use super::{AudioNdbApp, DeleteMode, PatternAction, days, is_eligible};
+use super::{
+    AudioNdbApp, DeleteMode, MODE_LOAD_ERROR, MODE_SAVE_ERROR, PatternAction, THEME_LOAD_ERROR,
+    THEME_SAVE_ERROR, days, is_eligible,
+};
 use crate::delete::{Destination, SECONDS_PER_DAY};
 use crate::path_display::display_path;
 use crate::scan::FileMatch;
@@ -672,13 +675,13 @@ impl AudioNdbApp {
                             apply_theme(ui.ctx(), self.dark_mode);
                             match save_dark_mode(self.dark_mode) {
                                 Ok(()) => {
-                                    self.clear_settings_error("Impossible de charger le thème :")
+                                    self.clear_settings_error(THEME_LOAD_ERROR);
+                                    self.clear_settings_error(THEME_SAVE_ERROR);
                                 }
-                                Err(error) => {
-                                    self.settings_error = Some(format!(
-                                        "Impossible d'enregistrer le thème : {error}"
-                                    ));
-                                }
+                                Err(error) => self.set_settings_error(
+                                    THEME_SAVE_ERROR,
+                                    format!("{THEME_SAVE_ERROR} {error}"),
+                                ),
                             }
                         }
                         let options_response = ui
@@ -802,15 +805,13 @@ impl AudioNdbApp {
                         self.refresh_stats(SystemTime::now());
                         match save_last_delete_mode(self.mode) {
                             Ok(()) => {
-                                self.clear_settings_error(
-                                    "Impossible d'enregistrer le dernier critère :",
-                                );
+                                self.clear_settings_error(MODE_LOAD_ERROR);
+                                self.clear_settings_error(MODE_SAVE_ERROR);
                             }
-                            Err(error) => {
-                                self.settings_error = Some(format!(
-                                    "Impossible d'enregistrer le dernier critère : {error}"
-                                ));
-                            }
+                            Err(error) => self.set_settings_error(
+                                MODE_SAVE_ERROR,
+                                format!("{MODE_SAVE_ERROR} {error}"),
+                            ),
                         }
                     }
                     let eligible_count = self.stats.eligible_count;
