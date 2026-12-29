@@ -1,0 +1,27 @@
+name: Vérifications Windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Vérifier le formatage
+        run: cargo fmt --check
+
+      - name: Exécuter clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Exécuter les tests
+        run: cargo test --locked

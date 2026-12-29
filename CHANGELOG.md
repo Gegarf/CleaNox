@@ -1,0 +1,16 @@
+# Journal des modifications
+
+## 1.3.0
+
+- Suppression liée au dossier et aux motifs analysés. La liste confirmée est figée et chaque
+  fichier est revalidé avant la suppression.
+- Mise à la corbeille par défaut, confirmation distincte en cas de suppression définitive et
+  avertissements pour les dossiers sensibles ou les motifs très larges.
+- Progression et annulation de l’analyse et de la suppression, avec un bilan des opérations
+  effectuées et des fichiers ignorés ou en échec.
+- Liste virtualisée, tailles jusqu’aux To, dates en heure locale et affichage de l’espace
+  récupérable après vidage de la corbeille.
+- Mémorisation du thème clair ou sombre et migration de l’ancien critère de 60 jours vers 90 jours.
+- Vérification SHA-256 des mises à jour Windows, sauvegarde de l’exécutable et restauration en
+  cas d’échec de l’installation.
+- Découpage du code en modules, tests automatisés et vérifications Windows dans GitHub Actions.

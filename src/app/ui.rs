@@ -65,7 +65,7 @@ impl eframe::App for AudioNdbApp {
                                     );
                                     ui.label(
                                         RichText::new(
-                                            "repère des médias volumineux comme les fichiers audio et video puis vous aide à les supprimer.",
+                                            "Repère des médias volumineux comme les fichiers audio et vidéo puis vous aide à les supprimer.",
                                         )
                                         .color(colors.muted),
                                     );

@@ -17,8 +17,25 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Vérifier la version du tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = $metadata.packages | Where-Object { $_.name -eq 'cleanox' } |
+            Select-Object -ExpandProperty version
+          $tagVersion = $env:RELEASE_TAG -creplace '^v', ''
+          if (-not $version -or $tagVersion -cne $version) {
+            throw "Le tag de publication $env:RELEASE_TAG ne correspond pas à la version $version de Cargo.toml."
+          }
+
       - name: Compiler le binaire Windows
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Exécuter les tests Windows
+        run: cargo test --locked --target x86_64-pc-windows-msvc
 
       - name: Calculer l’empreinte SHA-256
         shell: pwsh
