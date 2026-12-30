@@ -1,19 +1,20 @@
-mod ui;
+pub(crate) mod ui;
 
-use crate::delete::{
+use crate::logic::delete::{
     DeleteMode, DeleteOutcome, DeletePlan, Destination, UnavailableFile, days, is_eligible,
 };
-use crate::path_display::display_path;
-use crate::progress::Progress;
-use crate::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
-use crate::settings::{
+use crate::format::display_path;
+use crate::logic::progress::Progress;
+use crate::logic::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
+use crate::logic::settings::{
     default_file_patterns, default_folder, load_dark_mode, load_file_patterns,
     load_last_delete_mode, load_last_scanned_folder, save_file_patterns, save_last_scanned_folder,
     validate_file_pattern,
 };
 use crate::update::{
-    AvailableUpdate, ReleaseAvailability, check_latest_release, download_and_install_update,
+    AvailableUpdate, ReleaseAvailability, check_latest_release,
 };
+use crate::update::install::download_and_install_update;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -157,7 +158,7 @@ impl DeleteConfirmation {
     }
 }
 
-pub(crate) struct AudioNdbApp {
+pub(crate) struct CleaNoxApp {
     folder: String,
     dark_mode: bool,
     options_open: bool,
@@ -188,7 +189,7 @@ pub(crate) struct AudioNdbApp {
     window_centered: bool,
 }
 
-impl Default for AudioNdbApp {
+impl Default for CleaNoxApp {
     fn default() -> Self {
         let mut settings_errors = Vec::new();
         let folder = load_setting(
@@ -247,7 +248,7 @@ impl Default for AudioNdbApp {
     }
 }
 
-impl AudioNdbApp {
+impl CleaNoxApp {
     fn is_busy(&self) -> bool {
         self.scan_task.is_some()
             || self.delete_task.is_some()

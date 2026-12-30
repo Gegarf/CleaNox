@@ -1,4 +1,4 @@
-use crate::delete::DeleteMode;
+use crate::logic::delete::DeleteMode;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -203,7 +203,7 @@ mod tests {
         fs::write(&file, "60\r\n")?;
         assert_eq!(
             load_delete_mode_from(&file)?,
-            Some(DeleteMode::OlderThan(crate::delete::days(90)))
+            Some(DeleteMode::OlderThan(crate::logic::delete::days(90)))
         );
         assert_eq!(fs::read_to_string(&file)?, "90");
         Ok(())

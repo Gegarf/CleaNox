@@ -1,6 +1,6 @@
-use crate::path_display::display_path;
-use crate::progress::Progress;
-use crate::scan::{FileIdentity, FileMatch, directory_has_link, path_matches_patterns};
+use crate::format::display_path;
+use crate::logic::progress::Progress;
+use crate::logic::scan::{FileIdentity, FileMatch, directory_has_link, path_matches_patterns};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -500,7 +500,7 @@ mod tests {
 
         // L’identité et les métadonnées du fichier restent identiques après le déplacement.
         fs::rename(&original, &moved)?;
-        crate::scan::make_test_directory_link(
+        crate::logic::scan::make_test_directory_link(
             &temp.path().join("deplace"),
             &temp.path().join("original"),
         )?;

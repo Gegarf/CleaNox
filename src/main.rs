@@ -1,15 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod delete;
-mod path_display;
-mod progress;
-mod scan;
-mod settings;
-mod theme;
+mod format;
+mod logic;
 mod update;
 
-use crate::{app::AudioNdbApp, theme::apply_theme};
+use crate::app::CleaNoxApp;
+use crate::app::ui::theme::apply_theme;
 use eframe::egui;
 
 /// Configure puis démarre la fenêtre native de CleaNox.
@@ -32,7 +29,7 @@ fn main() -> eframe::Result<()> {
             style.spacing.button_padding = egui::vec2(12.0, 8.0);
             style.spacing.interact_size = egui::vec2(40.0, 38.0);
             creation_context.egui_ctx.set_style(style);
-            let mut app = AudioNdbApp::default();
+            let mut app = CleaNoxApp::default();
             apply_theme(&creation_context.egui_ctx, app.dark_mode());
             app.check_for_updates();
             Ok(Box::new(app))

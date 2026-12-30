@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 2.1.0
+
+- Restructuration du code en modules : l'interface est divisée en composants (`page`, `table`,
+  `dialogs`, `icons`, `theme`), la logique métier est groupée dans `logic/`, les utilitaires de
+  formatage dans `format.rs` et la mise à jour divisée en vérification et installation.
+- Renommage de `AudioNdbApp` en `CleaNoxApp`.
+
 ## 2.0.2
 
 - Résultats plus compacts, avec le dossier affiché sous le nom du fichier et sans en-tête redondant.

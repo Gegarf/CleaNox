@@ -1,5 +1,5 @@
-use crate::path_display::display_path;
-use crate::progress::Progress;
+use crate::format::display_path;
+use crate::logic::progress::Progress;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
