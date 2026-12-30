@@ -22,11 +22,11 @@ impl eframe::App for CleaNoxApp {
         }
 
         self.poll_workers();
-        if self.update_should_exit {
+        if self.update.should_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.update_download_receiver.is_some()
+        if self.update.download_receiver.is_some()
             && ctx.input(|input| input.viewport().close_requested())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -107,8 +107,8 @@ impl eframe::App for CleaNoxApp {
 
         let window_margin = egui::Margin::same(16);
 
-        if self.options_open {
-            let mut is_open = self.options_open;
+        if self.options.open {
+            let mut is_open = self.options.open;
             egui::Window::new(RichText::new("Options").color(colors.muted))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
@@ -125,7 +125,7 @@ impl eframe::App for CleaNoxApp {
                         self.show_file_options(ui, &colors);
                     });
                 });
-            self.options_open = is_open;
+            self.options.open = is_open;
         }
 
         if self.help_open {
@@ -171,8 +171,8 @@ impl eframe::App for CleaNoxApp {
                                 .color(colors.highlight),
                         );
                         ui.add_space(14.0);
-                        let downloading = self.update_download_receiver.is_some();
-                        if let Some(update) = &self.available_update {
+                        let downloading = self.update.download_receiver.is_some();
+                        if let Some(update) = &self.update.available {
                             ui.label(format!("La version {} est disponible.", update.version));
                             install_update = ui
                                 .add_enabled(
@@ -190,7 +190,7 @@ impl eframe::App for CleaNoxApp {
                                 )
                                 .clicked();
                         }
-                        if let Some(status) = &self.update_status {
+                        if let Some(status) = &self.update.status {
                             ui.add_space(8.0);
                             ui.label(RichText::new(status).color(colors.muted));
                         }
@@ -213,8 +213,8 @@ impl eframe::App for CleaNoxApp {
         }
         if self.scan_task.is_some()
             || self.delete_task.is_some()
-            || self.update_check_receiver.is_some()
-            || self.update_download_receiver.is_some()
+            || self.update.check_receiver.is_some()
+            || self.update.download_receiver.is_some()
         {
             ctx.request_repaint_after(Duration::from_millis(100));
         }

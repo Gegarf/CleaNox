@@ -22,7 +22,7 @@ impl CleaNoxApp {
         ui.horizontal(|ui| {
             ui.add_sized(
                 [add_input_width, control_height],
-                egui::TextEdit::singleline(&mut self.new_pattern)
+                egui::TextEdit::singleline(&mut self.options.new_pattern)
                     .hint_text(RichText::new("Ex. : pneumotachographe.ndf").color(colors.muted))
                     .vertical_align(egui::Align::Center),
             );
@@ -59,12 +59,12 @@ impl CleaNoxApp {
                 .show(ui, |ui| {
                     let pattern_width = ui.available_width() - 2.0 * action_space;
                     for (index, pattern) in self.file_patterns.iter().enumerate() {
-                        let is_editing = self.editing_pattern == Some(index);
+                        let is_editing = self.options.editing_pattern == Some(index);
                         ui.horizontal(|ui| {
                             if is_editing {
                                 ui.add_sized(
                                     [pattern_width, control_height],
-                                    egui::TextEdit::singleline(&mut self.pattern_draft)
+                                    egui::TextEdit::singleline(&mut self.options.pattern_draft)
                                         .vertical_align(egui::Align::Center),
                                 );
                                 if ui
@@ -146,22 +146,22 @@ impl CleaNoxApp {
             match action {
                 Some(PatternAction::Save) => self.save_file_pattern_edit(),
                 Some(PatternAction::Cancel) => {
-                    self.editing_pattern = None;
-                    self.pattern_draft.clear();
-                    self.options_message = None;
+                    self.options.editing_pattern = None;
+                    self.options.pattern_draft.clear();
+                    self.options.message = None;
                 }
                 Some(PatternAction::Remove(index)) => {
                     self.remove_file_pattern(index);
                 }
                 Some(PatternAction::Edit(index)) => {
-                    self.editing_pattern = Some(index);
-                    self.pattern_draft = self.file_patterns[index].clone();
-                    self.options_message = None;
+                    self.options.editing_pattern = Some(index);
+                    self.options.pattern_draft = self.file_patterns[index].clone();
+                    self.options.message = None;
                 }
                 None => {}
             }
         }
-        if let Some((message, is_error)) = &self.options_message {
+        if let Some((message, is_error)) = &self.options.message {
             ui.add_space(4.0);
             ui.label(RichText::new(message).color(if *is_error {
                 colors.error

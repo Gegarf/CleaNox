@@ -67,7 +67,7 @@ impl CleaNoxApp {
                     egui::vec2(ui.available_width(), 38.0),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        let update_available = self.available_update.is_some();
+                        let update_available = self.update.available.is_some();
                         let help_response = ui
                             .add(
                                 egui::Button::new("")
@@ -142,7 +142,7 @@ impl CleaNoxApp {
                             colors.control,
                         );
                         if options_response.clicked() && !self.is_busy() {
-                            self.options_open = true;
+                            self.options.open = true;
                         }
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());

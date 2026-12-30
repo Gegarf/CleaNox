@@ -156,21 +156,31 @@ impl DeleteConfirmation {
     }
 }
 
-pub(crate) struct CleaNoxApp {
-    folder: String,
-    dark_mode: bool,
-    options_open: bool,
-    help_open: bool,
-    update_check_receiver: Option<Receiver<Result<ReleaseAvailability, String>>>,
-    update_download_receiver: Option<Receiver<Result<(), String>>>,
-    available_update: Option<AvailableUpdate>,
-    update_status: Option<String>,
-    update_should_exit: bool,
-    file_patterns: Vec<String>,
+#[derive(Default)]
+pub(crate) struct UpdateState {
+    check_receiver: Option<Receiver<Result<ReleaseAvailability, String>>>,
+    download_receiver: Option<Receiver<Result<(), String>>>,
+    available: Option<AvailableUpdate>,
+    status: Option<String>,
+    should_exit: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct OptionsState {
+    open: bool,
     new_pattern: String,
     editing_pattern: Option<usize>,
     pattern_draft: String,
-    options_message: Option<(String, bool)>,
+    message: Option<(String, bool)>,
+}
+
+pub(crate) struct CleaNoxApp {
+    folder: String,
+    dark_mode: bool,
+    options: OptionsState,
+    help_open: bool,
+    update: UpdateState,
+    file_patterns: Vec<String>,
     settings_error: Option<String>,
     files: Vec<FileMatch>,
     scan_errors: Vec<String>,
@@ -216,18 +226,10 @@ impl Default for CleaNoxApp {
         Self {
             folder,
             dark_mode,
-            options_open: false,
+            options: OptionsState::default(),
             help_open: false,
-            update_check_receiver: None,
-            update_download_receiver: None,
-            available_update: None,
-            update_status: None,
-            update_should_exit: false,
+            update: UpdateState::default(),
             file_patterns,
-            new_pattern: String::new(),
-            editing_pattern: None,
-            pattern_draft: String::new(),
-            options_message: None,
             settings_error,
             files: Vec::new(),
             scan_errors: Vec::new(),
@@ -251,7 +253,7 @@ impl CleaNoxApp {
         self.scan_task.is_some()
             || self.delete_task.is_some()
             || self.confirm_delete.is_some()
-            || self.update_download_receiver.is_some()
+            || self.update.download_receiver.is_some()
     }
 
     pub(crate) fn dark_mode(&self) -> bool {
@@ -274,39 +276,43 @@ impl CleaNoxApp {
     }
 
     fn add_file_pattern(&mut self) {
-        let pattern = match validate_pattern_input(&self.file_patterns, &self.new_pattern, None) {
-            Ok(pattern) => pattern,
-            Err(message) => {
-                self.options_message = Some((message, true));
-                return;
-            }
-        };
-
-        let mut patterns = self.file_patterns.clone();
-        patterns.push(pattern);
-        if self.store_file_patterns(patterns) {
-            self.new_pattern.clear();
-        }
-    }
-
-    fn save_file_pattern_edit(&mut self) {
-        let Some(index) = self.editing_pattern else {
-            return;
-        };
         let pattern =
-            match validate_pattern_input(&self.file_patterns, &self.pattern_draft, Some(index)) {
+            match validate_pattern_input(&self.file_patterns, &self.options.new_pattern, None) {
                 Ok(pattern) => pattern,
                 Err(message) => {
-                    self.options_message = Some((message, true));
+                    self.options.message = Some((message, true));
                     return;
                 }
             };
 
         let mut patterns = self.file_patterns.clone();
+        patterns.push(pattern);
+        if self.store_file_patterns(patterns) {
+            self.options.new_pattern.clear();
+        }
+    }
+
+    fn save_file_pattern_edit(&mut self) {
+        let Some(index) = self.options.editing_pattern else {
+            return;
+        };
+        let pattern = match validate_pattern_input(
+            &self.file_patterns,
+            &self.options.pattern_draft,
+            Some(index),
+        ) {
+            Ok(pattern) => pattern,
+            Err(message) => {
+                self.options.message = Some((message, true));
+                return;
+            }
+        };
+
+        let mut patterns = self.file_patterns.clone();
         patterns[index] = pattern;
         if self.store_file_patterns(patterns) {
-            self.editing_pattern = None;
-            self.pattern_draft.clear();
+            self.options.editing_pattern = None;
+            self.options.pattern_draft.clear();
         }
     }
 
@@ -314,20 +320,20 @@ impl CleaNoxApp {
         let mut patterns = self.file_patterns.clone();
         patterns.remove(index);
         if self.store_file_patterns(patterns) {
-            self.editing_pattern = match self.editing_pattern {
+            self.options.editing_pattern = match self.options.editing_pattern {
                 Some(editing) if editing == index => None,
                 Some(editing) if editing > index => Some(editing - 1),
                 editing => editing,
             };
-            if self.editing_pattern.is_none() {
-                self.pattern_draft.clear();
+            if self.options.editing_pattern.is_none() {
+                self.options.pattern_draft.clear();
             }
         }
     }
 
     fn store_file_patterns(&mut self, patterns: Vec<String>) -> bool {
         if self.is_busy() {
-            self.options_message =
+            self.options.message =
                 Some(("Attendez la fin de l’opération en cours.".to_owned(), true));
             return false;
         }
@@ -336,7 +342,7 @@ impl CleaNoxApp {
                 self.file_patterns = patterns;
                 self.invalidate_results();
                 self.clear_settings_error(PATTERNS_LOAD_ERROR);
-                self.options_message = Some((
+                self.options.message = Some((
                     "Motifs enregistrés. Relancez l’analyse pour actualiser les résultats."
                         .to_owned(),
                     false,
@@ -344,7 +350,7 @@ impl CleaNoxApp {
                 true
             }
             Err(error) => {
-                self.options_message = Some((
+                self.options.message = Some((
                     format!("Impossible d’enregistrer les motifs : {error}"),
                     true,
                 ));
@@ -467,45 +473,45 @@ impl CleaNoxApp {
 
     /// Récupère les résultats des tâches de fond et met à jour l'état affiché.
     fn poll_workers(&mut self) {
-        let update_result = poll_task(&mut self.update_check_receiver, Receiver::try_recv);
+        let update_result = poll_task(&mut self.update.check_receiver, Receiver::try_recv);
         match update_result {
             Some(Ok(Ok(ReleaseAvailability::Available(update)))) => {
-                self.available_update = Some(update);
-                self.update_status = None;
+                self.update.available = Some(update);
+                self.update.status = None;
             }
             Some(Ok(Ok(ReleaseAvailability::UpToDate))) => {
-                self.available_update = None;
-                self.update_status = Some("CleaNox est à jour.".to_owned());
+                self.update.available = None;
+                self.update.status = Some("CleaNox est à jour.".to_owned());
             }
             Some(Ok(Ok(ReleaseAvailability::Pending(version)))) => {
-                self.available_update = None;
-                self.update_status = Some(format!(
+                self.update.available = None;
+                self.update.status = Some(format!(
                     "Mise à jour pas encore disponible. Les fichiers de la version {version} sont en cours de publication."
                 ));
             }
             Some(Ok(Err(error))) => {
-                self.available_update = None;
-                self.update_status = Some(format!("Vérification impossible : {error}"));
+                self.update.available = None;
+                self.update.status = Some(format!("Vérification impossible : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.available_update = None;
-                self.update_status = Some("La vérification des mises à jour a échoué.".to_owned());
+                self.update.available = None;
+                self.update.status = Some("La vérification des mises à jour a échoué.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
 
-        let download_result = poll_task(&mut self.update_download_receiver, Receiver::try_recv);
+        let download_result = poll_task(&mut self.update.download_receiver, Receiver::try_recv);
         match download_result {
             Some(Ok(Ok(()))) => {
-                self.update_status =
+                self.update.status =
                     Some("Mise à jour téléchargée. Redémarrage pour l’installer…".to_owned());
-                self.update_should_exit = true;
+                self.update.should_exit = true;
             }
             Some(Ok(Err(error))) => {
-                self.update_status = Some(format!("Échec de la mise à jour : {error}"));
+                self.update.status = Some(format!("Échec de la mise à jour : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
-                self.update_status =
+                self.update.status =
                     Some("Le téléchargement de la mise à jour a échoué.".to_owned());
             }
             Some(Err(TryRecvError::Empty)) | None => {}
@@ -577,14 +583,14 @@ impl CleaNoxApp {
     }
 
     pub(crate) fn check_for_updates(&mut self) {
-        if self.update_check_receiver.is_some() || self.update_download_receiver.is_some() {
+        if self.update.check_receiver.is_some() || self.update.download_receiver.is_some() {
             return;
         }
 
-        self.available_update = None;
-        self.update_status = Some("Vérification en cours…".to_owned());
+        self.update.available = None;
+        self.update.status = Some("Vérification en cours…".to_owned());
         let (sender, receiver) = mpsc::channel();
-        self.update_check_receiver = Some(receiver);
+        self.update.check_receiver = Some(receiver);
         thread::spawn(move || {
             let result = check_latest_release();
             let _ = sender.send(result);
@@ -595,12 +601,12 @@ impl CleaNoxApp {
         if self.is_busy() {
             return;
         }
-        let Some(update) = self.available_update.clone() else {
+        let Some(update) = self.update.available.clone() else {
             return;
         };
-        self.update_status = Some("Téléchargement de la mise à jour…".to_owned());
+        self.update.status = Some("Téléchargement de la mise à jour…".to_owned());
         let (sender, receiver) = mpsc::channel();
-        self.update_download_receiver = Some(receiver);
+        self.update.download_receiver = Some(receiver);
         thread::spawn(move || {
             let result = download_and_install_update(&update);
             let _ = sender.send(result);
