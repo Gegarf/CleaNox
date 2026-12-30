@@ -16,9 +16,10 @@ pub(crate) fn format_size(bytes: u64) -> String {
 }
 
 pub(crate) fn format_time(time: SystemTime) -> String {
-    let Some(seconds) = system_time_seconds(time) else {
-        return "date inconnue".to_owned();
-    };
+    system_time_seconds(time).map_or_else(|| "date inconnue".to_owned(), format_timestamp)
+}
+
+fn format_timestamp(seconds: i64) -> String {
     let Some(utc) = chrono::DateTime::from_timestamp(seconds, 0) else {
         return "date inconnue".to_owned();
     };
@@ -97,11 +98,8 @@ mod tests {
 
     #[test]
     fn shows_unknown_date_when_out_of_chrono_range() {
-        let huge = 10_000_000_000_000_u64; // ~316 880 ans, hors plage chrono
-        let future = SystemTime::UNIX_EPOCH + Duration::from_secs(huge);
-        assert_eq!(format_time(future), "date inconnue");
-        let past = SystemTime::UNIX_EPOCH - Duration::from_secs(huge);
-        assert_eq!(format_time(past), "date inconnue");
+        assert_eq!(format_timestamp(i64::MAX), "date inconnue");
+        assert_eq!(format_timestamp(i64::MIN), "date inconnue");
     }
 
     #[test]
