@@ -2,8 +2,6 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::logic::delete::SECONDS_PER_DAY;
-
 pub(crate) fn format_size(bytes: u64) -> String {
     const KO: u64 = 1024;
     const MO: u64 = KO * 1024;
@@ -18,46 +16,26 @@ pub(crate) fn format_size(bytes: u64) -> String {
 }
 
 pub(crate) fn format_time(time: SystemTime) -> String {
-    let seconds = match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(duration) => i64::try_from(duration.as_secs()),
-        Err(error) => i64::try_from(error.duration().as_secs())
-            .map(|seconds| -seconds - i64::from(error.duration().subsec_nanos() != 0)),
-    };
-    let Ok(seconds) = seconds else {
+    let Some(seconds) = system_time_seconds(time) else {
         return "date inconnue".to_owned();
     };
-    if let Some(utc) = chrono::DateTime::from_timestamp(seconds, 0) {
-        let local = utc.with_timezone(&chrono::Local);
-        if let Some(date) = utc.naive_utc().checked_add_offset(*local.offset()) {
-            return date.format("%Y-%m-%d %H:%M").to_string();
-        }
-    }
-    let day_seconds = seconds.rem_euclid(SECONDS_PER_DAY as i64);
-    let (year, month, day) = civil_from_days(seconds.div_euclid(SECONDS_PER_DAY as i64));
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        day_seconds / 3_600,
-        (day_seconds % 3_600) / 60,
-    )
+    let Some(utc) = chrono::DateTime::from_timestamp(seconds, 0) else {
+        return "date inconnue".to_owned();
+    };
+    utc.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
-fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
-    let shifted_days = days_since_epoch + 719_468;
-    let era = if shifted_days >= 0 {
-        shifted_days
-    } else {
-        shifted_days - 146_096
-    } / 146_097;
-    let day_of_era = shifted_days - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let mut year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-    year += i64::from(month <= 2);
-    (year, month, day)
+fn system_time_seconds(time: SystemTime) -> Option<i64> {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_secs()).ok(),
+        Err(error) => {
+            let duration = error.duration();
+            let seconds = i64::try_from(duration.as_secs()).ok()?;
+            Some(-seconds - i64::from(duration.subsec_nanos() != 0))
+        }
+    }
 }
 
 /// Formate le chemin pour l’interface. Les opérations utilisent le chemin d’origine.
@@ -91,12 +69,39 @@ fn display_windows_path(path: Cow<'_, str>) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
-    fn converts_days_across_epoch_and_leap_day() {
-        assert_eq!(civil_from_days(-1), (1969, 12, 31));
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    fn formats_a_normal_date_like_chrono_local() {
+        let seconds: i64 = 1_705_314_600; // 2024-01-15 10:30:00 UTC
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds as u64);
+        let expected = chrono::DateTime::from_timestamp(seconds, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        assert_eq!(format_time(time), expected);
+    }
+
+    #[test]
+    fn formats_a_date_before_1970() {
+        let seconds: i64 = -60; // 1969-12-31 23:59:00 UTC
+        let time = SystemTime::UNIX_EPOCH - Duration::from_secs(60);
+        let expected = chrono::DateTime::from_timestamp(seconds, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        assert_eq!(format_time(time), expected);
+    }
+
+    #[test]
+    fn shows_unknown_date_when_out_of_chrono_range() {
+        let huge = 10_000_000_000_000_u64; // ~316 880 ans, hors plage chrono
+        let future = SystemTime::UNIX_EPOCH + Duration::from_secs(huge);
+        assert_eq!(format_time(future), "date inconnue");
+        let past = SystemTime::UNIX_EPOCH - Duration::from_secs(huge);
+        assert_eq!(format_time(past), "date inconnue");
     }
 
     #[test]
