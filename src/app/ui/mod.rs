@@ -264,7 +264,12 @@ pub(super) fn stat_card(
         });
 }
 
-pub(super) fn action_button(label: &str, fill: Color32, text_color: Color32, width: f32) -> egui::Button<'_> {
+pub(super) fn action_button(
+    label: &str,
+    fill: Color32,
+    text_color: Color32,
+    width: f32,
+) -> egui::Button<'_> {
     egui::Button::new(RichText::new(label).strong().color(text_color))
         .fill(fill)
         .min_size(egui::vec2(width, 38.0))

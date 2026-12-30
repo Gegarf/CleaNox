@@ -7,9 +7,9 @@ use crate::logic::settings::{save_dark_mode, save_last_delete_mode};
 use eframe::egui::{self, Color32, RichText};
 use std::time::SystemTime;
 
+use super::icons::{paint_about_icon, paint_gear_icon, paint_theme_icon};
 use super::theme::ThemeColors;
 use super::{action_button, cancel_task_button, stat_card};
-use super::icons::{paint_about_icon, paint_gear_icon, paint_theme_icon};
 
 impl CleaNoxApp {
     pub(super) fn show_page(

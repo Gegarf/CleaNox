@@ -1,9 +1,9 @@
 pub(crate) mod ui;
 
+use crate::format::display_path;
 use crate::logic::delete::{
     DeleteMode, DeleteOutcome, DeletePlan, Destination, UnavailableFile, days, is_eligible,
 };
-use crate::format::display_path;
 use crate::logic::progress::Progress;
 use crate::logic::scan::{FileMatch, ScanOutcome, canonical_scan_root, scan_directory};
 use crate::logic::settings::{
@@ -11,10 +11,8 @@ use crate::logic::settings::{
     load_last_delete_mode, load_last_scanned_folder, save_file_patterns, save_last_scanned_folder,
     validate_file_pattern,
 };
-use crate::update::{
-    AvailableUpdate, ReleaseAvailability, check_latest_release,
-};
 use crate::update::install::download_and_install_update;
+use crate::update::{AvailableUpdate, ReleaseAvailability, check_latest_release};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};

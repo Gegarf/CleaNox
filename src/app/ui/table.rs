@@ -5,13 +5,19 @@ use eframe::egui::{self, Rect, RichText};
 use std::path::Path;
 use std::time::SystemTime;
 
-use super::theme::ThemeColors;
 use super::icons::paint_folder_icon;
+use super::theme::ThemeColors;
 
 pub(super) const FILE_ROW_HEIGHT: f32 = 38.0;
 
 impl CleaNoxApp {
-    pub(super) fn show_results(&self, ui: &mut egui::Ui, colors: &ThemeColors, now: SystemTime, height: f32) {
+    pub(super) fn show_results(
+        &self,
+        ui: &mut egui::Ui,
+        colors: &ThemeColors,
+        now: SystemTime,
+        height: f32,
+    ) {
         let frame = egui::Frame::new()
             .fill(colors.panel)
             .corner_radius(egui::CornerRadius::same(12))
